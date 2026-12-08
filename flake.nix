@@ -13,9 +13,11 @@
   nixConfig = {
     extra-substituters = [
       "https://chakanysystems.cachix.org"
+      "https://ci.chakany.systems/projects/defingerprinter/nix-cache/"
     ];
     extra-trusted-public-keys = [
       "chakanysystems.cachix.org-1:CrOLPTDUiqSl0smxWe7ppgK8S4d4VGg47mVzEkrclko="
+      "ci.chakany.systems-1:ddcAi38+Jg66LGr9n74yz4Qb5iBTRdBxMWk6exKKJyc="
     ];
   };
 
