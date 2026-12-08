@@ -101,8 +101,6 @@ nix build .#site --out-link result-site
 
 Open `result-site/index.html` for the handbook or `result-site/api/defingerprinter/index.html` for Rust API documentation. The sandboxed build uses pinned tools and vendored Cargo dependencies, checks doctests, and needs no model artifacts. Separate outputs are available as `.#book` and `.#rustdoc`.
 
-The flake CI workflow discovers and builds packages, checks, development shells, and formatters, then publishes the built site through GitHub Pages. See [publishing instructions](docs/book/development.md#combined-site-and-github-pages).
-
 ### License
 
 Original Chakany Systems code is licensed under [MIT](LICENSE). Rampart-derived policy material, model and tokenizer are licensed under CC BY 4.0, credited to National Design Studio. See [`ATTRIBUTION.md`](ATTRIBUTION.md) and [`licenses/CC-BY-4.0.txt`](licenses/CC-BY-4.0.txt). Cargo metadata records `MIT AND CC-BY-4.0`; packages include both notices and Rust dependency notices.

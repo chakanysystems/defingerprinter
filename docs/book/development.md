@@ -2,11 +2,21 @@
 
 ## Nix builds
 
-The flake uses flake-parts for per-system outputs and Crane for Rust builds. `nix/default.nix` defines packages, shared Cargo artifacts, documentation, checks, and development shells.
+The flake uses flake-parts modules and `cargo2nix` for per-crate Rust builds:
 
-CI builds natively on macOS ARM64, Linux ARM64, and Linux x86-64. It discovers targets from the flake outputs, including Rust formatting, Clippy, C ABI, and Common Lisp checks.
+- `nix/model.nix` fetches and verifies the pinned Rampart model (`packages.model`).
+- `nix/rust.nix` builds the Rust crate with `cargo2nix`, assembles the multi-output package, defines checks (`cargo-test`, `notices`, `clippy`, `rustfmt`, `c-abi`, `cffi`), and provides the default development shell.
+- `nix/docs.nix` builds the mdBook handbook, strict rustdoc with doctests, combined `site`, and documentation shell independently of the model derivation.
 
-## Combined site and GitHub Pages
+Regenerate `Cargo.nix` whenever `Cargo.toml` or `Cargo.lock` changes:
+
+```sh
+nix run github:cargo2nix/cargo2nix/release-0.12
+```
+
+The flake targets macOS ARM64 (`aarch64-darwin`), Linux ARM64 (`aarch64-linux`), and Linux x86-64 (`x86_64-linux`), with Rust formatting, Clippy, C ABI, and Common Lisp checks.
+
+## Combined site
 
 ```sh
 nix build .#site --out-link result-site
@@ -14,9 +24,7 @@ nix build .#site --out-link result-site
 
 Open `result-site/index.html` for the handbook and the [Rust API reference](api/defingerprinter/index.html) for Rust documentation. The flake builds both in the sandbox with pinned tools and vendored Cargo dependencies, treats rustdoc warnings as errors, and checks doctests. Documentation builds need no model artifacts.
 
-The site is configured for `https://chakanysystems.github.io/defingerprinter/`, including 404 assets under the project subdirectory. The flake CI workflow discovers packages, checks, and development shells from the flake outputs and builds them on native runners. After all build jobs pass, it publishes the built `site` output through GitHub Pages on pushes to `trunk` or a manual run.
-
-In the repository's **Settings → Pages**, select **GitHub Actions** as the publishing source. The `github-pages` environment rules must permit `trunk`.
+The site output is configured for `/defingerprinter/` (`https://chakanysystems.github.io/defingerprinter/`), including 404 assets under that subdirectory. The `.github/workflows/pages.yml` workflow deploys `.#site` to GitHub Pages when Circus reports a passing status on `trunk` (or on a manual `workflow_dispatch`), pulling the prebuilt output from the Circus binary cache.
 
 ## Separate documentation outputs
 
