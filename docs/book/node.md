@@ -4,7 +4,7 @@
 {{#include ../../examples/node.mjs}}
 ```
 
-Call the JSONL subprocess interface with Node's standard library; the Nix-built executable uses compiled model and runtime defaults.
+Call the JSONL subprocess interface with Node's standard library; the Nix-built executable uses the compiled model default.
 
 ```sh
 BIN=$(nix build --print-out-paths .#default.bin)

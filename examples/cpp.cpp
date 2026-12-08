@@ -8,7 +8,7 @@ int main() {
         return 1;
 
     defingerprinter_handle handle;
-    auto status = defingerprinter_create(nullptr, 0, nullptr, 0, &handle);
+    auto status = defingerprinter_create(nullptr, 0, &handle);
     if (status != DEFINGERPRINTER_OK) {
         std::cerr << "create failed: " << status << '\n';
         return 1;

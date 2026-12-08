@@ -6,7 +6,7 @@ int main(void) {
         return 1;
 
     defingerprinter_handle handle;
-    int32_t status = defingerprinter_create(NULL, 0, NULL, 0, &handle);
+    int32_t status = defingerprinter_create(NULL, 0, &handle);
     if (status != DEFINGERPRINTER_OK) {
         fprintf(stderr, "create failed: %d\n", (int)status);
         return 1;

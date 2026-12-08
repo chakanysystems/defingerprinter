@@ -7,7 +7,7 @@ Handle = c.c_uint64
 lib.defingerprinter_abi_version.argtypes = []
 lib.defingerprinter_abi_version.restype = c.c_uint32
 lib.defingerprinter_create.argtypes = [
-    c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.POINTER(Handle)
+    c.c_char_p, c.c_size_t, c.POINTER(Handle)
 ]
 lib.defingerprinter_create.restype = c.c_int32
 lib.defingerprinter_redact.argtypes = [
@@ -25,10 +25,10 @@ def check(status):
 
 
 # Create, redact, destroy.
-if lib.defingerprinter_abi_version() != 2:
-    raise RuntimeError("Expected Defingerprinter ABI 2")
+if lib.defingerprinter_abi_version() != 3:
+    raise RuntimeError("Expected Defingerprinter ABI 3")
 handle = Handle()
-check(lib.defingerprinter_create(None, 0, None, 0, c.byref(handle)))
+check(lib.defingerprinter_create(None, 0, c.byref(handle)))
 try:
     language = b"en"
     text = "Contact alice@example.com".encode("utf-8")

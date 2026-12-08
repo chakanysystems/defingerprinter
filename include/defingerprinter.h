@@ -1,4 +1,4 @@
-/* Chakany Systems. Stable Defingerprinter C ABI, version 2. */
+/* Chakany Systems. Stable Defingerprinter C ABI, version 3. */
 #ifndef DEFINGERPRINTER_H
 #define DEFINGERPRINTER_H
 #include <stddef.h>
@@ -8,7 +8,7 @@ extern "C" {
 #endif
 
 typedef uint64_t defingerprinter_handle;
-#define DEFINGERPRINTER_ABI_VERSION 2u
+#define DEFINGERPRINTER_ABI_VERSION 3u
 #define DEFINGERPRINTER_MAX_INPUT_BYTES 16384u
 #define DEFINGERPRINTER_OUTPUT_CAPACITY 4096u
 
@@ -26,11 +26,11 @@ enum defingerprinter_status {
 };
 
 uint32_t defingerprinter_abi_version(void);
-/* UTF-8 absolute paths, each <=4096 bytes. Pass NULL,0 for BOTH paths to use
-   immutable Nix build defaults. Does not load the model.
+/* UTF-8 absolute path, <=4096 bytes. Pass NULL,0 to use the immutable Nix
+   build default. Does not load the model.
    out_handle must be writable. It is zero on error. */
 int32_t defingerprinter_create(const uint8_t *model_dir, size_t model_dir_len,
-    const uint8_t *runtime, size_t runtime_len, defingerprinter_handle *out_handle);
+    defingerprinter_handle *out_handle);
 /* Lifecycle: create, redact, destroy. Collection, retention and privacy policy
    are the caller's responsibility. */
 /* UTF-8 slices. Language is en/es/fr/de/it/pt/nl. Caller owns the output buffer

@@ -26,10 +26,10 @@ static void *redact_in_thread(void *unused) {
 }
 int main(int argc, char **argv) {
     assert(defingerprinter_abi_version() == DEFINGERPRINTER_ABI_VERSION);
-    assert(argc == 1 || argc == 3);
-    int32_t status = argc == 3
-        ? defingerprinter_create((const uint8_t *)argv[1], strlen(argv[1]), (const uint8_t *)argv[2], strlen(argv[2]), &handle)
-        : defingerprinter_create(NULL, 0, NULL, 0, &handle);
+    assert(argc == 1 || argc == 2);
+    int32_t status = argc == 2
+        ? defingerprinter_create((const uint8_t *)argv[1], strlen(argv[1]), &handle)
+        : defingerprinter_create(NULL, 0, &handle);
     assert(status == DEFINGERPRINTER_OK && handle != 0);
     size_t written = 99;
     /* Creation is lazy; direct calls validate pointers and bounds. */

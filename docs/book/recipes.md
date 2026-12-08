@@ -23,7 +23,7 @@ Successful output belongs to the caller. Bound queued text and apply your applic
 
 ## Multiple workers
 
-Use distinct redactors or C handles for concurrent inference. Keep the selected runtime path consistent process-wide. Bound worker count and input queues; the library's one-thread inference setting does not bound the number of sessions your application creates.
+Use distinct redactors or C handles for concurrent inference. Bound worker count and input queues; the library does not bound the number of sessions your application creates.
 
 For one shared C handle, allocate distinct output and `written` storage for every call. The handle lock serializes native work, but it does not serialize your later reads from shared output memory.
 
@@ -37,4 +37,4 @@ Create one short summary per event. Placeholder identity is local to a request, 
 
 ## A manual bundle
 
-Resolve model and runtime paths from a trusted installation root before creating contexts. Pass both absolute paths explicitly to C or Lisp. With Rust, construct `Redactor` with those paths. With the CLI, supply setup-time flags or use its bundle-relative layout. Preserve pinned artifacts and notices as a unit.
+Resolve the model path from a trusted installation root before creating contexts. Pass the absolute path explicitly to C or Lisp. With Rust, construct `Redactor` with that path. With the CLI, supply setup-time flags or use its bundle-relative layout. Preserve pinned artifacts and notices as a unit.

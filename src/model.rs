@@ -4,15 +4,11 @@ use crate::{
     policy::{self, Span},
     tokenizer::{Token, Tokenizer},
 };
-#[cfg(feature = "ort")]
-use ort::{
-    session::{Session, builder::GraphOptimizationLevel},
-    value::Tensor,
-};
 use sha2::{Digest, Sha256};
-#[cfg(feature = "ort")]
-use std::sync::Arc;
 use std::{fs, path::Path};
+use tract_onnx::prelude::{
+    Framework, InferenceModelExt, IntoRunnable, Tensor, TypedSimpleState, tvec,
+};
 
 pub const ARTIFACTS: [(&str, &str); 4] = [
     (
@@ -33,60 +29,22 @@ pub const ARTIFACTS: [(&str, &str); 4] = [
     ),
 ];
 pub struct Model {
-    session: Backend,
+    session: Box<TypedSimpleState>,
     pub tokenizer: Tokenizer,
     labels: Vec<String>,
 }
 impl Model {
-    #[cfg(feature = "ort")]
-    pub fn load(directory: &Path, runtime: &Path) -> Result<Self, RedactionError> {
-        let VerifiedArtifacts {
-            bytes,
-            tokenizer,
-            labels,
-        } = VerifiedArtifacts::load(directory)?;
-        ort::init_from(runtime)
-            .map_err(|_| RedactionError::Runtime)?
-            .with_name("defingerprinter")
-            .with_telemetry(false)
-            .with_logger(Arc::new(|_, _, _, _, _| {}))
-            .commit();
-        let session = Session::builder()
-            .map_err(|_| RedactionError::Runtime)?
-            .with_intra_threads(1)
-            .map_err(|_| RedactionError::Runtime)?
-            .with_inter_threads(1)
-            .map_err(|_| RedactionError::Runtime)?
-            .with_intra_op_spinning(false)
-            .map_err(|_| RedactionError::Runtime)?
-            .with_inter_op_spinning(false)
-            .map_err(|_| RedactionError::Runtime)?
-            // The reduced runtime contains only the pinned graph's operators, not optimizer-created fusions.
-            .with_optimization_level(GraphOptimizationLevel::Disable)
-            .map_err(|_| RedactionError::Runtime)?
-            .commit_from_memory(&bytes[3])
-            .map_err(|_| RedactionError::Runtime)?;
-        Ok(Self {
-            session: Backend::Ort(session),
-            tokenizer,
-            labels,
-        })
+    /// Load the pinned graph with packed Q4 weights on the Tract CPU backend.
+    pub fn load(directory: &Path) -> Result<Self, RedactionError> {
+        Self::load_weights(directory, false)
     }
-    /// Load the pinned graph with the experimental Rust-only Tract CPU backend.
-    #[cfg(feature = "tract")]
-    pub fn load_tract(directory: &Path) -> Result<Self, RedactionError> {
-        Self::load_tract_weights(directory, false)
-    }
-    /// Load Tract with the Q4 weight values expanded to float32 once at load time.
+    /// Load the pinned graph with Q4 weights expanded to float32 once at load time.
     /// This permits faster matrix kernels but uses more memory. Model files and
     /// represented weight values are unchanged.
-    #[cfg(feature = "tract")]
-    pub fn load_tract_expanded(directory: &Path) -> Result<Self, RedactionError> {
-        Self::load_tract_weights(directory, true)
+    pub fn load_expanded(directory: &Path) -> Result<Self, RedactionError> {
+        Self::load_weights(directory, true)
     }
-    #[cfg(feature = "tract")]
-    fn load_tract_weights(directory: &Path, expanded: bool) -> Result<Self, RedactionError> {
-        use tract_onnx::prelude::*;
+    fn load_weights(directory: &Path, expanded: bool) -> Result<Self, RedactionError> {
         let VerifiedArtifacts {
             bytes,
             tokenizer,
@@ -105,7 +63,7 @@ impl Model {
             .and_then(|plan| plan.spawn())
             .map_err(|_| RedactionError::Runtime)?;
         Ok(Self {
-            session: Backend::Tract(Box::new(session)),
+            session: Box::new(session),
             tokenizer,
             labels,
         })
@@ -148,7 +106,7 @@ impl Model {
         let mut ids = vec![2];
         ids.extend(tokens.iter().map(|t| t.id));
         ids.push(3);
-        let logits = self.session.logits(ids)?;
+        let logits = self.logits(ids)?;
         let mut groups: Vec<(Span, usize)> = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             // The pinned Transformers classifier excludes all five added special-token IDs.
@@ -209,9 +167,34 @@ impl Model {
             })
             .collect())
     }
+    fn logits(&mut self, ids: Vec<i64>) -> Result<Vec<f32>, RedactionError> {
+        let length = ids.len();
+        let tensor = |data: &[i64]| {
+            Tensor::from_shape(&[1, length], data).map_err(|_| RedactionError::Inference)
+        };
+        let output = self
+            .session
+            .run(tvec![
+                tensor(&ids)?.into(),
+                tensor(&vec![1; length])?.into(),
+                tensor(&vec![0; length])?.into()
+            ])
+            .map_err(|_| RedactionError::Inference)?;
+        let value = output.first().ok_or(RedactionError::Inference)?;
+        if output.len() != 1 || value.shape() != [1, length, 35] {
+            return Err(RedactionError::Inference);
+        }
+        let logits = value
+            .try_as_plain_ram()
+            .and_then(|view| Ok(view.as_slice::<f32>()?.to_vec()))
+            .map_err(|_| RedactionError::Inference)?;
+        if logits.iter().any(|v| !v.is_finite()) {
+            return Err(RedactionError::Inference);
+        }
+        Ok(logits)
+    }
 }
 
-// Both backends share artifact verification, tokenization and span policy.
 struct VerifiedArtifacts {
     bytes: Vec<Vec<u8>>,
     tokenizer: Tokenizer,
@@ -251,64 +234,6 @@ impl VerifiedArtifacts {
             tokenizer,
             labels,
         })
-    }
-}
-
-enum Backend {
-    #[cfg(feature = "ort")]
-    Ort(Session),
-    #[cfg(feature = "tract")]
-    Tract(Box<tract_onnx::prelude::TypedSimpleState>),
-}
-impl Backend {
-    fn logits(&mut self, ids: Vec<i64>) -> Result<Vec<f32>, RedactionError> {
-        let length = ids.len();
-        let logits = match self {
-            #[cfg(feature = "ort")]
-            Self::Ort(session) => {
-                let input = Tensor::from_array(([1usize, length], ids))
-                    .map_err(|_| RedactionError::Inference)?;
-                let mask = Tensor::from_array(([1usize, length], vec![1i64; length]))
-                    .map_err(|_| RedactionError::Inference)?;
-                let types = Tensor::from_array(([1usize, length], vec![0i64; length]))
-                    .map_err(|_| RedactionError::Inference)?;
-                let output = session.run(ort::inputs!["input_ids"=>input,"attention_mask"=>mask,"token_type_ids"=>types]).map_err(|_| RedactionError::Inference)?;
-                let value = output.get("logits").ok_or(RedactionError::Inference)?;
-                let (shape, logits) = value
-                    .try_extract_tensor::<f32>()
-                    .map_err(|_| RedactionError::Inference)?;
-                if shape.as_ref() != [1, length as i64, 35] {
-                    return Err(RedactionError::Inference);
-                }
-                logits.to_vec()
-            }
-            #[cfg(feature = "tract")]
-            Self::Tract(session) => {
-                use tract_onnx::prelude::{Tensor, tvec};
-                let tensor = |data: &[i64]| {
-                    Tensor::from_shape(&[1, length], data).map_err(|_| RedactionError::Inference)
-                };
-                let output = session
-                    .run(tvec![
-                        tensor(&ids)?.into(),
-                        tensor(&vec![1; length])?.into(),
-                        tensor(&vec![0; length])?.into()
-                    ])
-                    .map_err(|_| RedactionError::Inference)?;
-                let value = output.first().ok_or(RedactionError::Inference)?;
-                if output.len() != 1 || value.shape() != [1, length, 35] {
-                    return Err(RedactionError::Inference);
-                }
-                value
-                    .try_as_plain_ram()
-                    .and_then(|view| Ok(view.as_slice::<f32>()?.to_vec()))
-                    .map_err(|_| RedactionError::Inference)?
-            }
-        };
-        if logits.iter().any(|v| !v.is_finite()) {
-            return Err(RedactionError::Inference);
-        }
-        Ok(logits)
     }
 }
 

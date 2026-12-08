@@ -1,4 +1,4 @@
-//! Verify every pinned artifact before any runtime loading or inference.
+//! Verify every pinned artifact before session creation or inference.
 use defingerprinter::{
     RedactionError,
     model::{ARTIFACTS, Model},
@@ -30,33 +30,18 @@ impl Drop for Directory {
     }
 }
 fn assert_artifact_failure(path: &Path) {
-    #[cfg(feature = "ort")]
-    {
-        let error = match Model::load(path, Path::new("/missing/private-runtime-fixture")) {
+    for load in [Model::load, Model::load_expanded] {
+        let error = match load(path) {
             Ok(_) => panic!("unverified artifacts were accepted"),
             Err(error) => error,
         };
-        assert!(
-            matches!(error, RedactionError::Artifact),
-            "artifact failure must precede runtime loading"
-        );
-        assert!(!error.to_string().contains("private-runtime-fixture"));
+        assert!(matches!(error, RedactionError::Artifact));
         assert!(!error.to_string().contains(&path.display().to_string()));
-    }
-    #[cfg(feature = "tract")]
-    {
-        for load in [Model::load_tract, Model::load_tract_expanded] {
-            let error = match load(path) {
-                Ok(_) => panic!("unverified artifacts were accepted by Tract"),
-                Err(error) => error,
-            };
-            assert!(matches!(error, RedactionError::Artifact));
-        }
     }
 }
 
 #[test]
-fn missing_empty_and_oversized_artifacts_are_rejected_before_runtime() {
+fn missing_empty_and_oversized_artifacts_are_rejected_before_session() {
     let directory = Directory::new();
     assert_artifact_failure(&directory.0);
     fs::write(directory.0.join("config.json"), b"").unwrap();

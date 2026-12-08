@@ -1,7 +1,7 @@
 //! Bounded JSONL with lazy local inference. No raw diagnostic error output.
 use defingerprinter::{
     RedactionError,
-    engine::{compiled_paths, load_model, supported},
+    engine::{compiled_model_dir, load_model, supported},
     model::Model,
 };
 use serde::Deserialize;
@@ -23,7 +23,6 @@ enum Request {
 struct State {
     model: Option<Model>,
     directory: PathBuf,
-    runtime: PathBuf,
 }
 impl State {
     fn handle(&mut self, request: Request) -> Value {
@@ -59,7 +58,7 @@ impl State {
     }
     fn ready(&mut self) -> Result<&mut Model, RedactionError> {
         if self.model.is_none() {
-            self.model = Some(load_model(&self.directory, &self.runtime)?);
+            self.model = Some(load_model(&self.directory)?);
         }
         self.model.as_mut().ok_or(RedactionError::Runtime)
     }
@@ -113,33 +112,20 @@ fn read_record(reader: &mut impl BufRead) -> io::Result<Option<Result<Vec<u8>, (
     }
 }
 fn run() -> Result<(), ()> {
-    // Runtime and model paths are startup authority, never request fields.
+    // Model path is startup authority, never a request field.
     let executable = std::env::current_exe().map_err(|_| ())?;
     let base = executable.parent().ok_or(())?;
-    let mut directory = base.join("model");
-    let mut runtime = base.join(if cfg!(target_os = "macos") {
-        "libonnxruntime.dylib"
-    } else if cfg!(target_os = "windows") {
-        "onnxruntime.dll"
-    } else {
-        "libonnxruntime.so"
-    });
-    if let Some((model_path, runtime_path)) = compiled_paths() {
-        directory = model_path;
-        runtime = runtime_path;
-    }
+    let mut directory = compiled_model_dir().unwrap_or_else(|| base.join("model"));
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--model-dir") => directory = PathBuf::from(args.next().ok_or(())?),
-            Some("--runtime") => runtime = PathBuf::from(args.next().ok_or(())?),
             _ => return Err(()),
         }
     }
     let mut state = State {
         model: None,
         directory,
-        runtime,
     };
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -171,7 +157,6 @@ mod tests {
         let mut s = State {
             model: None,
             directory: "missing".into(),
-            runtime: "missing".into(),
         };
         assert_eq!(s.handle(Request::Status), json!({"ok":true,"ready":false}));
         assert_eq!(
@@ -201,7 +186,6 @@ mod tests {
         let mut s = State {
             model: None,
             directory: "missing".into(),
-            runtime: "missing".into(),
         };
         for text in [
             "١٢٣٤٥٦٧٨٩",

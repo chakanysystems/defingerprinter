@@ -2,7 +2,7 @@
 
 ## Nix builds
 
-The flake uses flake-parts for per-system outputs and Crane for Rust builds. `nix/default.nix` defines packages, shared Cargo artifacts, documentation, checks, and development shells. `nix/runtime.nix` builds the reduced ONNX Runtime; `nix/dependencies.nix` pins its sources.
+The flake uses flake-parts for per-system outputs and Crane for Rust builds. `nix/default.nix` defines packages, shared Cargo artifacts, documentation, checks, and development shells.
 
 CI builds natively on macOS ARM64, Linux ARM64, and Linux x86-64. It discovers targets from the flake outputs, including Rust formatting, Clippy, C ABI, and Common Lisp checks.
 
@@ -12,7 +12,7 @@ CI builds natively on macOS ARM64, Linux ARM64, and Linux x86-64. It discovers t
 nix build .#site --out-link result-site
 ```
 
-Open `result-site/index.html` for the handbook and the [Rust API reference](api/defingerprinter/index.html) for Rust documentation. The flake builds both in the sandbox with pinned tools and vendored Cargo dependencies, treats rustdoc warnings as errors, and checks doctests. Documentation builds need no model or ONNX Runtime artifacts.
+Open `result-site/index.html` for the handbook and the [Rust API reference](api/defingerprinter/index.html) for Rust documentation. The flake builds both in the sandbox with pinned tools and vendored Cargo dependencies, treats rustdoc warnings as errors, and checks doctests. Documentation builds need no model artifacts.
 
 The site is configured for `https://chakanysystems.github.io/defingerprinter/`, including 404 assets under the project subdirectory. The flake CI workflow discovers packages, checks, and development shells from the flake outputs and builds them on native runners. After all build jobs pass, it publishes the built `site` output through GitHub Pages on pushes to `trunk` or a manual run.
 
@@ -35,7 +35,7 @@ For a local editing server:
 nix develop .#docs -c mdbook serve --hostname 127.0.0.1 --port 3000
 ```
 
-The [Rust API reference](api/defingerprinter/index.html) covers public APIs and compiles its examples. Inference examples use `no_run` because execution requires model artifacts and runtime paths.
+The [Rust API reference](api/defingerprinter/index.html) covers public APIs and compiles its examples. Inference examples use `no_run` because execution requires model artifacts.
 
 ## Documentation checks
 
@@ -53,6 +53,6 @@ cargo clippy --locked --all-targets -- -D warnings
 nix flake check
 ```
 
-Actual-model Cargo tests are explicitly ignored in ordinary runs and require `RAMPART_MODEL_DIR` and `RAMPART_RUNTIME`. C ABI and Common Lisp Nix checks use the compiled artifacts for real inference. See the repository README for reference-parity testing.
+Actual-model Cargo tests are explicitly ignored in ordinary runs and require `RAMPART_MODEL_DIR`. C ABI and Common Lisp Nix checks use the compiled model for real inference. See the repository README for reference-parity testing.
 
 Documentation configuration follows the [official mdBook configuration reference](https://rust-lang.github.io/mdBook/format/configuration/index.html).

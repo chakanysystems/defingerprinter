@@ -50,7 +50,7 @@ A RETRY restart permits correcting a failed setup without retaining its cause."
                         (committed nil))
                     (unwind-protect
                          (progn
-                           (unless (= 2 (cffi:foreign-funcall-pointer
+                           (unless (= 3 (cffi:foreign-funcall-pointer
                                          (cffi:foreign-symbol-pointer
                                           "defingerprinter_abi_version" :library library)
                                          () :uint32))
@@ -79,47 +79,42 @@ Tract inference raises an invalid-operation flag. SBCL traps it by default."
             ,@body)
   #-sbcl `(progn ,@body))
 
-  (defun create-native (model runtime)
-    (cffi:with-foreign-object (handle :uint64)
-      (setf (cffi:mem-ref handle :uint64) 0)
-      (labels ((create (model-pointer model-length runtime-pointer runtime-length)
-                 (let ((status
-                         (status-keyword
-                          (with-masked-float-traps
-                            (cffi:foreign-funcall-pointer
-                             (native-symbol "defingerprinter_create") ()
-                             :pointer model-pointer :size model-length
-                             :pointer runtime-pointer :size runtime-length
-                             :pointer handle :int32)))))
-                   (unless (eq status :ok) (setup-failure status))
-                   (let ((context nil)
-                         (native-handle (cffi:mem-ref handle :uint64)))
-                     (unwind-protect
-                          (setf context (make-instance 'redactor :handle native-handle))
-                       (unless context
-                         (with-masked-float-traps
-                           (cffi:foreign-funcall-pointer
-                            (native-symbol "defingerprinter_destroy") ()
-                             :uint64 native-handle :int32))))))))
-        (if model
-            (cffi:with-pointer-to-vector-data (model-pointer model)
-              (cffi:with-pointer-to-vector-data (runtime-pointer runtime)
-                (create model-pointer (length model) runtime-pointer (length runtime))))
-            (create (cffi:null-pointer) 0 (cffi:null-pointer) 0)))))
+(defun create-native (model)
+  (cffi:with-foreign-object (handle :uint64)
+    (setf (cffi:mem-ref handle :uint64) 0)
+    (labels ((create (model-pointer model-length)
+               (let ((status
+                       (status-keyword
+                        (with-masked-float-traps
+                          (cffi:foreign-funcall-pointer
+                           (native-symbol "defingerprinter_create") ()
+                           :pointer model-pointer :size model-length
+                           :pointer handle :int32)))))
+                 (unless (eq status :ok) (setup-failure status))
+                 (let ((context nil)
+                       (native-handle (cffi:mem-ref handle :uint64)))
+                   (unwind-protect
+                        (setf context (make-instance 'redactor :handle native-handle))
+                     (unless context
+                       (with-masked-float-traps
+                         (cffi:foreign-funcall-pointer
+                          (native-symbol "defingerprinter_destroy") ()
+                          :uint64 native-handle :int32))))))))
+      (if model
+          (cffi:with-pointer-to-vector-data (model-pointer model)
+            (create model-pointer (length model)))
+          (create (cffi:null-pointer) 0)))))
 
-(defun make-redactor (&key model-directory runtime-library)
-  "Create a live context. Omit both paths for immutable Nix defaults.
-Explicit paths must be absolute; model initialization is lazy."
+(defun make-redactor (&key model-directory)
+  "Create a live context. Omit MODEL-DIRECTORY for the immutable Nix default.
+An explicit path must be absolute; model initialization is lazy."
   (loop
     (restart-case
         (return
           (handler-case
               (bt:with-lock-held (*library-lock*)
                 (unless *library* (setup-failure :artifact-error))
-                (unless (eq (null model-directory) (null runtime-library))
-                  (setup-failure :invalid-argument))
-                (create-native (and model-directory (path-octets model-directory))
-                               (and runtime-library (path-octets runtime-library))))
+                (create-native (and model-directory (path-octets model-directory))))
             (setup-error (condition) (error condition))
             (error () (setup-failure :artifact-error))))
       (retry () :report "Retry Defingerprinter context setup."))))

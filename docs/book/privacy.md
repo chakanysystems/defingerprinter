@@ -14,9 +14,9 @@ The pipeline scrubs credentials, paths, hosts, and opaque identifiers; applies s
 
 Destroying a C handle waits for in-flight model work and drops the session. Common Lisp closure also waits for Lisp decoding. Successful strings belong to the caller; manage queued and retained output according to your application policy.
 
-The implementation does not write input text to disk. It uses one CPU thread, with spinning, graph optimization, and runtime telemetry disabled. Review application logging, crash reports, and tracing separately.
+The implementation does not write input text to disk and performs inference locally on CPU with no network access or runtime telemetry. Review application logging, crash reports, and tracing separately.
 
-Allocator caches and the process-global runtime may retain memory after session closure. Use a supervised subprocess when you require a hard deadline or process-isolated reclamation. Termination does not guarantee secure memory wiping.
+Allocator caches may retain memory after session closure. Use a supervised subprocess when you require a hard deadline or process-isolated reclamation. Termination does not guarantee secure memory wiping.
 
 ## Failure reporting
 

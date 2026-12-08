@@ -29,12 +29,10 @@ Rust callers own a mutable `Redactor` and arrange their own synchronization. Com
 
 ## Artifact authority
 
-For Nix-built C contexts, pass `NULL,0` for **both** model and runtime paths to use compiled immutable defaults. For a manual build, pass both trusted absolute UTF-8 paths. Paths are setup authority, never fields in an untrusted diagnostic request.
-
-The ONNX Runtime selection is process-global. Load one runtime path per process; restart the process to change it. Keep model files and runtime binaries immutable during execution.
+For Nix-built C contexts, pass `NULL,0` for the model path to use the compiled immutable default. For a manual build, pass a trusted absolute UTF-8 path. Paths are setup authority, never fields in an untrusted diagnostic request. Keep model files immutable during execution.
 
 ## Export rule
 
 Consume output only after a successful status. On every failure, omit the summary rather than exporting the original. A previously returned string belongs to the caller; apply your application's authorization, export, and retention policy.
 
-See [statuses and recovery](errors.md) for the complete version-2 status table and [deployment](deployment.md) for artifact layout.
+See [statuses and recovery](errors.md) for the complete version-3 status table and [deployment](deployment.md) for artifact layout.

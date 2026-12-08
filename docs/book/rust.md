@@ -17,7 +17,7 @@ Add the checkout to your application's `Cargo.toml`:
 defingerprinter = { path = "/path/to/defingerprinter" }
 ```
 
-The example reads the model directory and ONNX Runtime library path from the environment. From this checkout, Nix supplies both:
+The example reads the model directory from the environment. From this checkout, Nix supplies `DEFINGERPRINTER_MODEL_DIR`:
 
 ```sh
 nix develop -c cargo run --locked --example rust

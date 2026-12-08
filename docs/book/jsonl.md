@@ -36,12 +36,11 @@ See [Node.js](node.md) and [Go](go.md) for complete standard-library examples.
 
 ## Manual artifacts
 
-The Nix executable has compiled defaults. A manual bundle resolves default artifacts relative to the executable, or accepts setup-time flags:
+The Nix executable has a compiled model default. A manual bundle resolves its model directory relative to the executable, or accepts a setup-time flag:
 
 ```sh
 /absolute/path/to/defingerprinter \
-  --model-dir /absolute/path/to/model \
-  --runtime /absolute/path/to/libonnxruntime.dylib
+  --model-dir /absolute/path/to/model
 ```
 
-Pass artifact paths at startup, never in per-diagnostic requests. Use `.so` on Linux.
+Pass the model path at startup, never in per-diagnostic requests.

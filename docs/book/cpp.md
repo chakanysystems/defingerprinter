@@ -10,7 +10,7 @@ Output: `Contact [EMAIL_1]`.
 
 ## Build and run
 
-Use the [Nix package](quickstart.md) and its model/runtime defaults:
+Use the [Nix package](quickstart.md) and its compiled model default:
 
 ```sh
 DEV=$(nix build --print-out-paths .#default.dev)

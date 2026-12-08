@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build-only reference harness. Runtime deployment does not require Node.
 import { strict as assert } from 'node:assert';
-import { mkdir, writeFile, readdir, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -90,16 +90,8 @@ assert(cases.some(c => c.spans.length), 'reference model must detect contextual 
 const out = resolve(root, 'target/native-parity/reference.json');
 await mkdir(dirname(out), { recursive: true });
 await writeFile(out, JSON.stringify({ rampartVersion, transformersVersion, tokenizerCases, heuristicCases, cases, redactCases }));
-let runtime = process.env.RAMPART_RUNTIME ?? (process.platform === 'darwin' && process.arch === 'arm64'
-  ? resolve(root, 'target/native-runtime/package/libonnxruntime.dylib') : undefined);
-if (!runtime) {
-  const base = resolve(reference, 'node_modules/onnxruntime-node/bin');
-  const napi = (await readdir(base)).find(n => n.startsWith('napi-v'));
-  const platform = process.platform === 'darwin' ? 'darwin' : 'linux';
-  runtime = resolve(base, napi, platform, process.arch, process.platform === 'darwin' ? 'libonnxruntime.1.dylib' : 'libonnxruntime.so.1');
-}
 const run = spawnSync('cargo', ['test', '--locked', '--no-fail-fast', '--manifest-path', resolve(root, 'Cargo.toml'), '--test', 'parity', '--test', 'protocol', '--test', 'artifacts', '--', '--include-ignored', '--nocapture'], {
   cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: resolve(root, 'target/native-rust'),
-    RAMPART_MODEL_DIR: model, RAMPART_RUNTIME: runtime, RAMPART_PARITY_FIXTURE: out }
+    RAMPART_MODEL_DIR: model, RAMPART_PARITY_FIXTURE: out }
 });
 process.exit(run.status ?? 1);

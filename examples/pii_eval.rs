@@ -50,29 +50,19 @@ fn ratio(hits: usize, total: usize) -> String {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
-    let directory = PathBuf::from(
-        args.first()
-            .ok_or("usage: MODEL_DIR CORPUS [RECORDS] [RUNTIME]")?,
-    );
+    let directory = PathBuf::from(args.first().ok_or("usage: MODEL_DIR CORPUS [RECORDS]")?);
     let corpus = PathBuf::from(args.get(1).ok_or("corpus path required")?);
     let limit: usize = args
         .get(2)
         .map(|value| value.parse())
         .transpose()?
         .unwrap_or(500);
-    let mut model = Model::load_tract_expanded(&directory)?;
-    let mut reference = args
-        .get(3)
-        .map(|path| Model::load(&directory, &PathBuf::from(path)))
-        .transpose()?;
+    let mut model = Model::load_expanded(&directory)?;
     let text = fs::read_to_string(corpus)?;
     let mut tally: BTreeMap<&'static str, [usize; 3]> = BTreeMap::new();
     let mut unscored: BTreeMap<String, usize> = BTreeMap::new();
     let mut bad_offsets = 0usize;
     let mut records = 0usize;
-    let mut agree = 0usize;
-    let mut compared = 0usize;
-    let mut reported = 0usize;
     for line in text.lines().take(limit) {
         let record: Value = serde_json::from_str(line)?;
         let source = record["source_text"]
@@ -111,30 +101,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         records += 1;
         let predicted = model.detect(source)?;
-        if let Some(reference) = reference.as_mut() {
-            let mut left: Vec<_> = predicted
-                .iter()
-                .map(|span| (span.start, span.end, span.label.clone()))
-                .collect();
-            let mut right: Vec<_> = reference
-                .detect(source)?
-                .iter()
-                .map(|span| (span.start, span.end, span.label.clone()))
-                .collect();
-            left.sort();
-            right.sort();
-            compared += 1;
-            if left == right {
-                agree += 1;
-            } else if reported < 5 {
-                reported += 1;
-                let only_left: Vec<_> = left.iter().filter(|span| !right.contains(span)).collect();
-                let only_right: Vec<_> = right.iter().filter(|span| !left.contains(span)).collect();
-                println!(
-                    "mismatch record {records}: tract_only {only_left:?} ort_only {only_right:?}"
-                );
-            }
-        }
         let mut used = vec![false; predicted.len()];
         for &(start, end, label) in &gold {
             let hit = predicted.iter().enumerate().position(|(index, span)| {
@@ -158,9 +124,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => *unscored.entry(span.label.clone()).or_insert(0) += 1,
             }
         }
-    }
-    if compared > 0 {
-        println!("backend agreement {agree}/{compared} records");
     }
     let mut totals = [0usize; 3];
     println!("records {records} bad_offsets {bad_offsets} unscored {unscored:?}");

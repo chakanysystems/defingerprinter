@@ -26,4 +26,3 @@
 - [Statuses and recovery](errors.md)
 - [Deployment](deployment.md)
 - [Development and documentation](development.md)
-- [Reduced runtime build](runtime.md)

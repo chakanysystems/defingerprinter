@@ -14,11 +14,9 @@
     safe))
 
 (defun context-options ()
-  (let ((model (uiop:getenv "RAMPART_MODEL_DIR"))
-        (runtime (uiop:getenv "RAMPART_RUNTIME")))
-    (when (or model runtime)
-      (check (and model runtime))
-      (list :model-directory model :runtime-library runtime))))
+  (let ((model (uiop:getenv "RAMPART_MODEL_DIR")))
+    (when model
+      (list :model-directory model))))
 
 (defvar *fail-context-construction* nil)
 (defvar *failed-native-handle* nil)
@@ -32,8 +30,8 @@
 
 (defun run-tests ()
   "Run actual C ABI inference. DEFINGERPRINTER_LIBRARY is required.
-RAMPART_MODEL_DIR and RAMPART_RUNTIME select explicit raw-Cargo artifacts;
-omit both to exercise the compiled Nix defaults."
+RAMPART_MODEL_DIR selects explicit raw-Cargo artifacts;
+omit it to exercise the compiled Nix default."
   (let ((library (uiop:getenv "DEFINGERPRINTER_LIBRARY")))
     (unless library (error "Set DEFINGERPRINTER_LIBRARY for CFFI tests."))
     (defingerprinter:load-library library))
@@ -82,8 +80,7 @@ omit both to exercise the compiled Nix defaults."
     (let ((context nil))
       (catch 'finished
         (defingerprinter:with-redactor (instance
-                                       :model-directory (getf options :model-directory)
-                                       :runtime-library (getf options :runtime-library))
+                                       :model-directory (getf options :model-directory))
           (setf context instance)
           (throw 'finished t)))
       (check-status context nil :invalid-handle)))

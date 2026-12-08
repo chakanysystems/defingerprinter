@@ -1,4 +1,4 @@
-//! Version-2 C ABI with caller-owned UTF-8 byte buffers.
+//! Version-3 C ABI with caller-owned UTF-8 byte buffers.
 //!
 //! Use the declarations in `include/defingerprinter.h` and check
 //! [`defingerprinter_abi_version`] before creating a context. Handles are opaque,
@@ -15,7 +15,7 @@
 //!
 //! # Ownership and concurrency
 //!
-//! Rust copies path strings during creation and borrows diagnostic input only
+//! Rust copies the path string during creation and borrows diagnostic input only
 //! for the duration of a call. Allocate and release byte buffers in the calling
 //! language; there is no Rust-allocated string to free across the ABI.
 //! Calls serialize per handle, including output publication. Different handles
@@ -23,14 +23,13 @@
 //! handle; after successful destruction returns, earlier calls cannot publish
 //! more output. Supply separate writable storage to concurrent
 //! calls. Never unload the library with live handles or calls in flight.
-//! The ONNX Runtime is process-global; use one compatible runtime across handles.
 //!
 //! Invalid pointer addresses cannot be validated by Rust. Catching Rust panics
 //! at the ABI boundary does not make invalid foreign memory safe.
 //!
 //! ```
 //! use defingerprinter::ffi::{defingerprinter_abi_version, Status};
-//! assert_eq!(defingerprinter_abi_version(), 2);
+//! assert_eq!(defingerprinter_abi_version(), 3);
 //! assert_eq!(Status::Ok as i32, 0);
 //! ```
 use crate::{
@@ -44,7 +43,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-/// Numeric result codes for ABI version 2. Code 3 is reserved.
+/// Numeric result codes for ABI version 3. Code 3 is reserved.
 ///
 /// Treat every nonzero value, including unknown future values, as failure.
 #[repr(i32)]
@@ -58,9 +57,9 @@ pub enum Status {
     InvalidHandle = 2,
     /// Unsupported tag, invalid UTF-8 diagnostic/path text, or rejected input policy.
     UnsupportedInput = 4,
-    /// Missing compile-time paths or invalid pinned model artifacts.
+    /// Missing compile-time model path or invalid pinned model artifacts.
     ArtifactError = 5,
-    /// Native runtime loading or model session creation failed.
+    /// Model session creation failed.
     RuntimeError = 6,
     /// Tensor creation, model execution, or output validation failed.
     InferenceError = 7,
@@ -121,36 +120,34 @@ unsafe fn utf8<'a>(pointer: *const u8, length: usize, maximum: usize) -> Result<
     std::str::from_utf8(bytes).map_err(|_| Status::UnsupportedInput)
 }
 
-/// Return the supported C ABI version, currently `2`.
+/// Return the supported C ABI version, currently `3`.
 ///
 /// This query does not create a context or load any artifacts.
 #[unsafe(no_mangle)]
 pub extern "C" fn defingerprinter_abi_version() -> u32 {
-    2
+    3
 }
 
 /// Create a context without examining any diagnostic or model file.
 ///
-/// Supply two absolute UTF-8 paths, each at most 4,096 bytes and without NUL
-/// characters: the model directory and native runtime shared library. Lengths
-/// exclude any terminator. Pass NULL/0 for **both** paths to select
-/// [`engine::compiled_paths`]; missing defaults return [`Status::ArtifactError`].
-/// Paths are copied but files are not checked until redaction is attempted.
-/// `out_handle` is set to zero before processing and receives a nonzero handle
-/// only on success. Destroy that handle with [`defingerprinter_destroy`].
+/// Supply an absolute UTF-8 model directory path of at most 4,096 bytes without
+/// NUL characters. The length excludes any terminator. Pass NULL/0 to select
+/// [`engine::compiled_model_dir`]; a missing default returns
+/// [`Status::ArtifactError`]. The path is copied, but files are not checked
+/// until redaction is attempted. `out_handle` is set to zero before processing
+/// and receives a nonzero handle only on success. Destroy that handle with
+/// [`defingerprinter_destroy`].
 ///
 /// # Safety
 ///
-/// Non-default path pointers must reference initialized, readable byte slices
-/// of the stated lengths, valid for this call and within one allocation.
-/// `out_handle` must be aligned, valid writable `u64` memory, disjoint from both
-/// path slices. Do not concurrently access that memory while this call writes it.
+/// A non-default path pointer must reference an initialized, readable byte
+/// slice of the stated length, valid for this call and within one allocation.
+/// `out_handle` must be aligned, valid writable `u64` memory, disjoint from the
+/// path slice. Do not concurrently access that memory while this call writes it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn defingerprinter_create(
     model_dir: *const u8,
     model_dir_len: usize,
-    runtime: *const u8,
-    runtime_len: usize,
     out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
@@ -160,18 +157,16 @@ pub unsafe extern "C" fn defingerprinter_create(
         out_handle.write(0);
     }
     boundary(|| {
-        let (directory, runtime) =
-            if model_dir.is_null() && model_dir_len == 0 && runtime.is_null() && runtime_len == 0 {
-                engine::compiled_paths().ok_or(Status::ArtifactError)?
-            } else {
-                let directory = unsafe { utf8(model_dir, model_dir_len, 4096)? };
-                let runtime = unsafe { utf8(runtime, runtime_len, 4096)? };
-                if directory.contains('\0') || runtime.contains('\0') {
-                    return Err(Status::InvalidArgument);
-                }
-                (PathBuf::from(directory), PathBuf::from(runtime))
-            };
-        if !directory.is_absolute() || (cfg!(feature = "ort") && !runtime.is_absolute()) {
+        let directory = if model_dir.is_null() && model_dir_len == 0 {
+            engine::compiled_model_dir().ok_or(Status::ArtifactError)?
+        } else {
+            let directory = unsafe { utf8(model_dir, model_dir_len, 4096)? };
+            if directory.contains('\0') {
+                return Err(Status::InvalidArgument);
+            }
+            PathBuf::from(directory)
+        };
+        if !directory.is_absolute() {
             return Err(Status::InvalidArgument);
         }
         let mut registry = registry().lock().map_err(|_| Status::InternalError)?;
@@ -180,7 +175,7 @@ pub unsafe extern "C" fn defingerprinter_create(
         registry.entries.insert(
             handle,
             Arc::new(Mutex::new(Entry {
-                redactor: Some(Redactor::new(directory, runtime)),
+                redactor: Some(Redactor::new(directory)),
                 closed: false,
             })),
         );
@@ -272,8 +267,7 @@ pub unsafe extern "C" fn defingerprinter_redact(
 /// Remove a handle, wait for outstanding work, and drop its model session.
 ///
 /// Safe for concurrent callers. Unknown, stale, and duplicate handles return
-/// [`Status::InvalidHandle`]. Destruction does not reset the process-global
-/// runtime. Do not unload the library until all handles have
+/// [`Status::InvalidHandle`]. Do not unload the library until all handles have
 /// been destroyed and all calls have returned.
 #[unsafe(no_mangle)]
 pub extern "C" fn defingerprinter_destroy(handle: u64) -> i32 {
@@ -296,18 +290,9 @@ mod tests {
     use super::*;
     fn create() -> u64 {
         let model = b"/missing/defingerprinter-model";
-        let runtime = b"/missing/defingerprinter-runtime";
         let mut handle = 0;
         assert_eq!(
-            unsafe {
-                defingerprinter_create(
-                    model.as_ptr(),
-                    model.len(),
-                    runtime.as_ptr(),
-                    runtime.len(),
-                    &mut handle,
-                )
-            },
+            unsafe { defingerprinter_create(model.as_ptr(), model.len(), &mut handle) },
             0
         );
         handle

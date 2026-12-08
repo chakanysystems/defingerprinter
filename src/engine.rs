@@ -19,38 +19,35 @@ pub const OUTPUT_CAPACITY: usize = MAX_OUTPUT_CHARS * 4;
 /// A lazily loaded local redaction session.
 ///
 /// Use a mutable instance to serialize calls. Dropping it drops its model
-/// session, but does not unload the process-global native runtime. Input text is
-/// not retained for retries. The caller owns collection and privacy policy.
+/// session. Input text is not retained for retries. The caller owns collection
+/// and privacy policy.
 ///
 /// ```
 /// use defingerprinter::{engine::Redactor, RedactionError};
-/// let mut redactor = Redactor::new("/missing/model".into(), "/missing/runtime".into());
+/// let mut redactor = Redactor::new("/missing/model".into());
 /// assert!(matches!(redactor.redact("EN", "Synthetic text"), Err(RedactionError::Input)));
 /// assert!(matches!(redactor.redact("en", "Synthetic text"), Err(RedactionError::Artifact)));
 /// ```
 pub struct Redactor {
     model: Option<Model>,
     directory: PathBuf,
-    runtime: PathBuf,
 }
 impl Redactor {
-    /// Construct a redactor with a model directory and runtime library.
+    /// Construct a redactor with a model directory.
     ///
-    /// Construction never reads artifacts or starts inference. The paths are
-    /// stored without validation; use absolute paths for predictable deployment.
-    /// Artifact and runtime errors are reported by the first supported
-    /// [`redact`](Self::redact) call. All instances in one process
-    /// must use the same compatible ONNX Runtime.
-    pub fn new(directory: PathBuf, runtime: PathBuf) -> Self {
+    /// Construction never reads artifacts or starts inference. The path is
+    /// stored without validation; use an absolute path for predictable
+    /// deployment. Artifact and session errors are reported by the first
+    /// supported [`redact`](Self::redact) call.
+    pub fn new(directory: PathBuf) -> Self {
         Self {
             model: None,
             directory,
-            runtime,
         }
     }
     /// Redact an admitted diagnostic using local rules and model inference.
     ///
-    /// A supported request lazily loads the verified model and runtime.
+    /// A supported request lazily loads the verified model.
     /// Successful output is truncated to [`MAX_OUTPUT_CHARS`] scalar values.
     ///
     /// # Errors
@@ -67,7 +64,7 @@ impl Redactor {
         }
         let result = (|| {
             if self.model.is_none() {
-                self.model = Some(load_model(&self.directory, &self.runtime)?);
+                self.model = Some(load_model(&self.directory)?);
             }
             self.model
                 .as_mut()
@@ -84,50 +81,31 @@ impl Redactor {
     }
 }
 
-/// Load the pinned model with the compile-time backend.
-///
-/// An `ort` build loads the native runtime from `runtime`. A Tract-only build
-/// ignores `runtime` and uses packed Q4 weights, or expanded weights with the
-/// `tract-expanded` feature.
-#[cfg(feature = "ort")]
-pub fn load_model(directory: &Path, runtime: &Path) -> Result<Model, RedactionError> {
-    Model::load(directory, runtime)
-}
-
-#[cfg(all(feature = "tract", not(feature = "ort")))]
 /// Load the pinned model with packed or expanded Tract weights.
-#[cfg(all(feature = "tract", not(feature = "ort")))]
-pub fn load_model(directory: &Path, _runtime: &Path) -> Result<Model, RedactionError> {
+pub fn load_model(directory: &Path) -> Result<Model, RedactionError> {
     #[cfg(feature = "tract-expanded")]
     {
-        Model::load_tract_expanded(directory)
+        Model::load_expanded(directory)
     }
     #[cfg(not(feature = "tract-expanded"))]
     {
-        Model::load_tract(directory)
+        Model::load(directory)
     }
 }
-/// Return the model-directory and runtime-library paths embedded at compile time.
+/// Return the model-directory path embedded at compile time.
 ///
-/// An `ort` build needs both `DEFINGERPRINTER_MODEL_DIR` and
-/// `DEFINGERPRINTER_RUNTIME` at compile time, otherwise returns `None`. A
-/// Tract-only build needs only the model directory and returns an empty runtime
-/// path. Nix builds provide immutable paths. These are compile-time settings,
-/// not runtime environment-variable overrides. Calling this function does not
-/// access files.
+/// Reads `DEFINGERPRINTER_MODEL_DIR` at compile time, returning `None` when
+/// unset. Nix builds provide an immutable path. This is a compile-time
+/// setting, not a runtime environment-variable override. Calling this function
+/// does not access files.
 ///
 /// ```
-/// if let Some((model, runtime)) = defingerprinter::engine::compiled_paths() {
-///     let _redactor = defingerprinter::engine::Redactor::new(model, runtime);
+/// if let Some(model) = defingerprinter::engine::compiled_model_dir() {
+///     let _redactor = defingerprinter::engine::Redactor::new(model);
 /// }
 /// ```
-pub fn compiled_paths() -> Option<(PathBuf, PathBuf)> {
-    let model = option_env!("DEFINGERPRINTER_MODEL_DIR")?;
-    #[cfg(feature = "ort")]
-    let runtime = option_env!("DEFINGERPRINTER_RUNTIME")?;
-    #[cfg(not(feature = "ort"))]
-    let runtime = "";
-    Some((model.into(), runtime.into()))
+pub fn compiled_model_dir() -> Option<PathBuf> {
+    option_env!("DEFINGERPRINTER_MODEL_DIR").map(PathBuf::from)
 }
 /// Check input admission without loading a model or performing redaction.
 ///
@@ -175,7 +153,7 @@ mod tests {
 
     #[test]
     fn construction_is_lazy_and_direct_failures_discard_session() {
-        let mut redactor = Redactor::new("/missing/model".into(), "/missing/runtime".into());
+        let mut redactor = Redactor::new("/missing/model".into());
         assert!(redactor.model.is_none());
         for text in ["Αlice", "Alice\0Johnson"] {
             assert!(matches!(

@@ -1,5 +1,4 @@
 //! Subprocess coverage of actual JSONL lazy loading and failure boundaries.
-#![cfg(feature = "ort")]
 use serde_json::{Value, json};
 use std::{
     env,
@@ -13,16 +12,9 @@ fn exchange(records: &[Vec<u8>], actual_model: bool) -> Vec<Value> {
         command.args([
             "--model-dir",
             &env::var("RAMPART_MODEL_DIR").expect("RAMPART_MODEL_DIR required"),
-            "--runtime",
-            &env::var("RAMPART_RUNTIME").expect("RAMPART_RUNTIME required"),
         ]);
     } else {
-        command.args([
-            "--model-dir",
-            "/missing/seismograph-fixture",
-            "--runtime",
-            "/missing/seismograph-runtime",
-        ]);
+        command.args(["--model-dir", "/missing/seismograph-fixture"]);
     }
     let mut child = command
         .stdin(Stdio::piped())
@@ -122,7 +114,7 @@ fn rejected_record_draining_and_eof() {
 }
 
 #[test]
-#[ignore = "requires pinned model and local ORT; set RAMPART_MODEL_DIR and RAMPART_RUNTIME"]
+#[ignore = "requires pinned model; set RAMPART_MODEL_DIR"]
 fn actual_model_redacts_and_initializes_lazily() {
     let text = "Alice Johnson email alice@example.org SSN 123-45-6789 card 4111 1111 1111 1111 /Users/alice/private token=sk-synthetic-secret-value";
     let responses = exchange(
@@ -181,7 +173,7 @@ fn unsupported_script_digits_and_symbols() {
 }
 
 #[test]
-#[ignore = "requires pinned model and local ORT; set RAMPART_MODEL_DIR and RAMPART_RUNTIME"]
+#[ignore = "requires pinned model; set RAMPART_MODEL_DIR"]
 fn actual_model_consumes_complete_credentials_and_identifiers() {
     let cases = [
         ("Authorization: Bearer abcdefghijklmnop", "[SECRET]"),
@@ -205,7 +197,7 @@ fn actual_model_consumes_complete_credentials_and_identifiers() {
 }
 
 #[test]
-#[ignore = "requires pinned model and local ORT; set RAMPART_MODEL_DIR and RAMPART_RUNTIME"]
+#[ignore = "requires pinned model; set RAMPART_MODEL_DIR"]
 fn actual_model_output_bound_and_session_reuse() {
     let text = "The operation failed while repairing a damaged object. ".repeat(60);
     let responses = exchange(

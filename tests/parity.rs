@@ -1,22 +1,19 @@
-//! Actual-model parity. Generate reference fixtures and run via node ops/test-native-parity.mjs.
-#![cfg(feature = "ort")]
+//! Actual-model parity. Generate reference fixtures and run via node scripts/test-reference-parity.mjs.
 use defingerprinter::model::Model;
 use serde_json::Value;
 use std::{env, fs, path::PathBuf};
 
 #[test]
-#[ignore = "requires pinned model, local ORT and JS-generated fixtures; run ops/test-native-parity.mjs"]
+#[ignore = "requires pinned model and JS-generated fixtures; run scripts/test-reference-parity.mjs"]
 fn pinned_reference_parity() {
-    let required =
-        |key: &str| {
-            PathBuf::from(env::var(key).unwrap_or_else(|_| {
-                panic!("{key} is required; run node ops/test-native-parity.mjs")
-            }))
-        };
+    let required = |key: &str| {
+        PathBuf::from(env::var(key).unwrap_or_else(|_| {
+            panic!("{key} is required; run node scripts/test-reference-parity.mjs")
+        }))
+    };
     let fixture: Value =
         serde_json::from_slice(&fs::read(required("RAMPART_PARITY_FIXTURE")).unwrap()).unwrap();
-    let mut model = Model::load(&required("RAMPART_MODEL_DIR"), &required("RAMPART_RUNTIME"))
-        .expect("verified local model/runtime");
+    let mut model = Model::load(&required("RAMPART_MODEL_DIR")).expect("verified local model");
     let mut failures = Vec::new();
     for case in fixture["tokenizerCases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();

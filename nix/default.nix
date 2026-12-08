@@ -10,7 +10,6 @@ let
     jq
     ;
   craneLib = crane.mkLib pkgs;
-  runtime = pkgs.callPackage ./runtime.nix { };
 
   model =
     let
@@ -71,16 +70,7 @@ let
     cargoExtraArgs = "--locked --offline";
     cargoVendorDir = craneLib.vendorCargoDeps { inherit src; };
   };
-  # Default features build the Tract backend and need no native runtime.
   cargoArtifacts = craneLib.buildDepsOnly commonArgs;
-  ortArgs = commonArgs // {
-    cargoExtraArgs = "--locked --offline --no-default-features --features ort";
-  };
-  ortArtifacts = craneLib.buildDepsOnly ortArgs;
-  bothArgs = commonArgs // {
-    cargoExtraArgs = "--locked --offline --features ort";
-  };
-  bothArtifacts = craneLib.buildDepsOnly bothArgs;
 
   defingerprinterArgs = commonArgs // {
     inherit cargoArtifacts;
@@ -129,7 +119,7 @@ let
       moveToOutput "include" "$dev"
       moveToOutput "share/common-lisp" "$dev"
     '';
-    passthru = { inherit model runtime; };
+    passthru = { inherit model; };
     meta = {
       description = "Offline Rampart redaction library with a versioned C ABI";
       mainProgram = "defingerprinter";
@@ -146,17 +136,6 @@ let
   };
 
   defingerprinter = craneLib.buildPackage defingerprinterArgs;
-
-  ort = craneLib.buildPackage (
-    lib.recursiveUpdate defingerprinterArgs {
-      cargoArtifacts = ortArtifacts;
-      cargoExtraArgs = "--locked --offline --no-default-features --features ort";
-      # The ort-only feature set is compiled by clippy-ort and run by tract-parity.
-      # Do not pay a second full fat-LTO test link pass for it.
-      doCheck = false;
-      DEFINGERPRINTER_RUNTIME = "${runtime}/lib/libonnxruntime${stdenv.hostPlatform.extensions.sharedLibrary}";
-    }
-  );
 
   rustdoc = craneLib.cargoDoc (
     commonArgs
@@ -195,7 +174,6 @@ let
         fileset = lib.fileset.unions [
           ../book.toml
           ../docs/book
-          ../docs/runtime-build.md
           ../examples
         ];
       };
@@ -242,9 +220,7 @@ in
   packages = {
     inherit
       model
-      runtime
       defingerprinter
-      ort
       book
       rustdoc
       site
@@ -255,43 +231,13 @@ in
   checks = {
     inherit book site;
     clippy = craneLib.cargoClippy (
-      bothArgs
+      commonArgs
       // {
-        cargoArtifacts = bothArtifacts;
-        cargoClippyExtraArgs = "--all-targets -- -D warnings";
-      }
-    );
-    clippy-ort = craneLib.cargoClippy (
-      ortArgs
-      // {
-        cargoArtifacts = ortArtifacts;
+        inherit cargoArtifacts;
         cargoClippyExtraArgs = "--all-targets -- -D warnings";
       }
     );
     rustfmt = craneLib.cargoFmt { inherit src; };
-    tract-parity = craneLib.mkCargoDerivation (
-      bothArgs
-      // {
-        cargoArtifacts = bothArtifacts;
-        pnameSuffix = "-tract-parity";
-        buildPhaseCargoCommand = "cargo build --release --locked --offline --jobs 1 --features ort --example tract_compare";
-        doCheck = true;
-        doInstallCargoArtifacts = false;
-        RAMPART_MODEL_DIR = "${model}";
-        # The default package already runs the suite. Here only the ignored
-        # model tests run, so the fat-LTO link count stays low.
-        checkPhaseCargoCommand = ''
-          cargo test --release --locked --offline --jobs 1 --features ort --test artifacts -- --ignored
-          cargo test --release --locked --offline --jobs 1 --features ort --test tract_upgrade -- --ignored
-          target/release/examples/tract_compare ${model} ${runtime}/lib/libonnxruntime${stdenv.hostPlatform.extensions.sharedLibrary} | tee "$TMPDIR/tract-comparison.log"
-          target/release/examples/tract_compare ${model}
-        '';
-        installPhaseCommand = ''
-          mkdir -p "$out"
-          cp "$TMPDIR/tract-comparison.log" "$out/results.txt"
-        '';
-      }
-    );
     c-abi =
       pkgs.runCommand "defingerprinter-c-abi-check"
         {
@@ -332,7 +278,6 @@ in
         pkgs.mdbook
       ];
       DEFINGERPRINTER_MODEL_DIR = "${model}";
-      DEFINGERPRINTER_RUNTIME = "${runtime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
     };
     docs = pkgs.mkShell {
       packages = [

@@ -4,7 +4,7 @@
 {{#include ../../examples/go/main.go}}
 ```
 
-Call the JSONL subprocess interface with Go's standard library; the Nix-built executable uses compiled model and runtime defaults.
+Call the JSONL subprocess interface with Go's standard library; the Nix-built executable uses the compiled model default.
 
 ```sh
 BIN=$(nix build --print-out-paths .#default.bin)
