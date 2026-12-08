@@ -1,80 +1,28 @@
-name: CI
+name: Pages
 
 on:
-  push:
-    branches: [trunk]
-  pull_request:
+  # Triggered when Circus reports a successful commit status on trunk.
+  status:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: pages
+  cancel-in-progress: false
 
 jobs:
-  discover:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Nix
-        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-      - name: Cache Nix builds
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: chakanysystems
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      - name: Validate flake outputs
-        run: nix flake check --all-systems --no-build --no-write-lock-file
-      - name: Discover build matrix
-        id: matrix
-        run: |
-          matrix=$(nix eval --json --no-write-lock-file .#githubActions.matrix)
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-
-  build:
-    name: Build (${{ matrix.system }})
-    needs: discover
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Nix
-        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-      - name: Cache Nix builds
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: chakanysystems
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      - name: Build discovered outputs
-        shell: bash
-        env:
-          FLAKE_ATTRS: ${{ toJSON(matrix.attrs) }}
-        run: |
-          targets=()
-          while IFS= read -r attr; do
-            targets+=(".#$attr")
-          done < <(jq -r '.[]' <<< "$FLAKE_ATTRS")
-          nix build --no-link --print-build-logs --keep-going --no-write-lock-file "${targets[@]}"
-
   pages:
-    if: github.ref == 'refs/heads/trunk' && github.event_name != 'pull_request'
-    needs: build
+    # Once you see Circus's exact status context on a commit, narrow the status
+    # condition with `&& github.event.context == '<circus-status-context>'`.
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+        github.event.state == 'success' &&
+        contains(github.event.branches.*.name, 'trunk')
+      )
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
       pages: read
@@ -82,16 +30,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'status' && github.event.sha || github.sha }}
           persist-credentials: false
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Install Nix
         uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-      - name: Cache Nix builds
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          name: chakanysystems
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          extra_nix_config: |
+            extra-substituters = https://ci.chakany.systems/projects/defingerprinter/nix-cache/ https://chakanysystems.cachix.org
+            extra-trusted-public-keys = ci.chakany.systems-1:ddcAi38+Jg66LGr9n74yz4Qb5iBTRdBxMWk6exKKJyc= chakanysystems.cachix.org-1:CrOLPTDUiqSl0smxWe7ppgK8S4d4VGg47mVzEkrclko=
       - name: Retrieve built site
         run: nix build .#site --out-link result-site --print-build-logs --no-write-lock-file
       - name: Upload site
@@ -101,7 +49,6 @@ jobs:
           include-hidden-files: true
 
   deploy:
-    if: github.ref == 'refs/heads/trunk' && github.event_name != 'pull_request'
     needs: pages
     runs-on: ubuntu-24.04
     timeout-minutes: 15
