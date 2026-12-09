@@ -1,0 +1,33 @@
+name: Build
+
+on:
+  push:
+    branches: [trunk]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  defingerprinter:
+    name: Build defingerprinter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          extra_nix_config: |
+            extra-substituters = https://ci.chakany.systems/projects/defingerprinter/nix-cache/ https://chakanysystems.cachix.org
+            extra-trusted-public-keys = ci.chakany.systems-1:ddcAi38+Jg66LGr9n74yz4Qb5iBTRdBxMWk6exKKJyc= chakanysystems.cachix.org-1:CrOLPTDUiqSl0smxWe7ppgK8S4d4VGg47mVzEkrclko=
+      - name: Build defingerprinter
+        run: nix build .#defingerprinter --no-link --print-build-logs --no-write-lock-file

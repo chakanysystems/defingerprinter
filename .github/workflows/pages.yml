@@ -1,8 +1,8 @@
 name: Pages
 
 on:
-  # Triggered when Circus reports a successful commit status on trunk.
-  status:
+  push:
+    branches: [trunk]
   workflow_dispatch:
 
 permissions:
@@ -14,13 +14,6 @@ concurrency:
 
 jobs:
   pages:
-    # Once you see Circus's exact status context on a commit, narrow the status
-    # condition with `&& github.event.context == '<circus-status-context>'`.
-    if: >-
-      github.event_name == 'workflow_dispatch' || (
-        github.event.state == 'success' &&
-        contains(github.event.branches.*.name, 'trunk')
-      )
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -30,7 +23,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'status' && github.event.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

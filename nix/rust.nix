@@ -4,8 +4,9 @@
     {
       config,
       pkgs,
-      rustVersion,
       rustToolchain,
+      rustSrc,
+      rustPkgs,
       cargoVendorDir,
       ...
     }:
@@ -19,16 +20,16 @@
       model = config.packages.model;
       cargoToml = lib.importTOML ../Cargo.toml;
       version = cargoToml.package.version;
-
-      rustSrc = lib.fileset.toSource {
-        root = ../.;
-        fileset = lib.fileset.unions [
-          ../Cargo.toml
-          ../Cargo.lock
-          ../src
-          ../tests
-          ../examples
-        ];
+      rustHostTriple = pkgs.rustBuilder.rustLib.rustTriple stdenv.hostPlatform;
+      fastReleasePatch = builtins.toJSON {
+        features = {
+          default = [ ];
+          tract-expanded = [ ];
+        };
+        profile.release = {
+          opt-level = 0;
+          lto = false;
+        };
       };
 
       packageSrc = lib.fileset.toSource {
@@ -48,30 +49,13 @@
         ];
       };
 
-      rustPkgs = pkgs.rustBuilder.makePackageSet {
-        inherit rustVersion;
-        rustChannel = "stable";
-        extraRustComponents = [
-          "clippy"
-          "rustfmt"
-        ];
-        packageFun = import ../Cargo.nix;
-        workspaceSrc = rustSrc;
-        packageOverrides =
-          pkgs:
-          pkgs.rustBuilder.overrides.all
-          ++ [
-            (pkgs.rustBuilder.rustLib.makeOverride {
-              name = "defingerprinter";
-              overrideAttrs = drv: {
-                # Compile-time trusted default, not a process-environment override.
-                DEFINGERPRINTER_MODEL_DIR = "${model}";
-              };
-            })
-          ];
-      };
-
-      crate = rustPkgs.workspace.defingerprinter { };
+      # All dependency crates are built once by cargo2nix and shared across
+      # defingerprinter, cargo-test, clippy, and rustdoc.
+      baseCrate = rustPkgs.workspace.defingerprinter { };
+      crate = baseCrate.overrideAttrs (_: {
+        # Compile-time trusted default, not a process-environment override.
+        DEFINGERPRINTER_MODEL_DIR = "${model}";
+      });
       sharedExt = stdenv.hostPlatform.extensions.sharedLibrary;
 
       defingerprinter = stdenv.mkDerivation {
@@ -159,53 +143,43 @@
       };
 
       checks = {
-        cargo-test = stdenv.mkDerivation {
-          pname = "defingerprinter-test";
-          inherit version;
-          src = rustSrc;
-          strictDeps = true;
-          cargoDeps = cargoVendorDir;
-          nativeBuildInputs = [
-            rustToolchain
-            pkgs.rustPlatform.cargoSetupHook
-          ];
-          dontConfigure = true;
-          buildPhase = ''
-            runHook preBuild
-            HOME="$TMPDIR" cargo test --locked --offline
-            runHook postBuild
+        cargo-test = baseCrate.overrideAttrs (_: {
+          name = "defingerprinter-test-${version}";
+          outputs = [ "out" ];
+          manifestPatch = fastReleasePatch;
+          CARGO_BIN_EXE_defingerprinter = "${crate.bin}/bin/defingerprinter";
+          runCargo = ''
+            (
+              set -euo pipefail
+              HOME="$TMPDIR" ${rustToolchain}/bin/cargo test --release --target ${rustHostTriple} --lib --bins --tests
+            )
           '';
           installPhase = ''
             touch "$out"
           '';
-        };
+        });
         notices = runCommand "defingerprinter-notices-check" { nativeBuildInputs = [ jq ]; } ''
           cp -R ${../scripts} scripts
           cp -R ${../tests} tests
           sh tests/notices.sh
           touch "$out"
         '';
-        clippy = stdenv.mkDerivation {
-          pname = "defingerprinter-clippy";
-          inherit version;
-          src = rustSrc;
-          strictDeps = true;
-          cargoDeps = cargoVendorDir;
-          nativeBuildInputs = [
-            rustToolchain
-            pkgs.rustPlatform.cargoSetupHook
-          ];
-          dontConfigure = true;
-          buildPhase = ''
-            runHook preBuild
-            HOME="$TMPDIR" cargo clippy --locked --offline --all-targets -- -D warnings
-            runHook postBuild
+        clippy = baseCrate.overrideAttrs (_: {
+          name = "defingerprinter-clippy-${version}";
+          outputs = [ "out" ];
+          manifestPatch = fastReleasePatch;
+          runCargo = ''
+            (
+              set -euo pipefail
+              HOME="$TMPDIR" RUSTFLAGS="$NIX_RUST_LINK_FLAGS" ${rustToolchain}/bin/cargo clippy --release --target ${rustHostTriple} --all-targets -- -D warnings
+            )
           '';
           installPhase = ''
             touch "$out"
           '';
-        };
+        });
         rustfmt = runCommand "defingerprinter-rustfmt" { nativeBuildInputs = [ rustToolchain ]; } ''
+          export HOME="$TMPDIR"
           cd ${rustSrc}
           cargo fmt -- --check
           touch "$out"

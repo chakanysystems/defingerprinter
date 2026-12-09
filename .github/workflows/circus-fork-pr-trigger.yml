@@ -1,0 +1,89 @@
+name: Circus Fork PR Trigger
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to trigger in Circus
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  trigger-fork-pr:
+    name: Trigger Circus (PR #${{ inputs.pr_number }})
+    permissions:
+      pull-requests: read
+    concurrency:
+      group: circus-pr-${{ inputs.pr_number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch PR and forward signed pull_request webhook to Circus
+        env:
+          CIRCUS_WEBHOOK_URL: ${{ vars.CIRCUS_WEBHOOK_URL }}
+          CIRCUS_WEBHOOK_SECRET: ${{ secrets.CIRCUS_WEBHOOK_SECRET }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, hmac, json, os, sys, urllib.request, uuid
+
+          url = os.environ["CIRCUS_WEBHOOK_URL"].strip()
+          secret = os.environ["CIRCUS_WEBHOOK_SECRET"]
+          missing = [
+              name
+              for name, value in (
+                  ("CIRCUS_WEBHOOK_URL (variable)", url),
+                  ("CIRCUS_WEBHOOK_SECRET (secret)", secret),
+              )
+              if not value
+          ]
+          if missing:
+              sys.exit("Missing repository variable/secret: " + ", ".join(missing))
+
+          pr_number = int(os.environ["PR_NUMBER"])
+          if pr_number <= 0:
+              sys.exit("pr_number must be a positive integer")
+
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
+              event = json.load(f)
+
+          pr_api_url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{pr_number}"
+          pr_req = urllib.request.Request(
+              pr_api_url,
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "User-Agent": "defingerprinter-circus-trigger",
+              },
+          )
+          with urllib.request.urlopen(pr_req, timeout=30) as resp:
+              pr = json.loads(resp.read().decode("utf-8"))
+
+          payload = {
+              "action": "synchronize",
+              "number": pr["number"],
+              "pull_request": pr,
+              "repository": event["repository"],
+              "sender": event["sender"],
+          }
+          body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+          sig = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+          req = urllib.request.Request(
+              url,
+              data=body,
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "GitHub-Hookshot/actions",
+                  "X-GitHub-Event": "pull_request",
+                  "X-GitHub-Delivery": str(uuid.uuid4()),
+                  "X-Hub-Signature-256": sig,
+              },
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              print(f"Circus accepted pull_request webhook for PR #{pr['number']} @ {pr['head']['sha']}: HTTP {resp.status}")
+          PY

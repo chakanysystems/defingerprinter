@@ -59,7 +59,23 @@
             extensions = [
               "clippy"
               "rustfmt"
+              "rust-src"
             ];
+          };
+          rustSrc = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./src
+              ./tests
+              ./examples
+            ];
+          };
+          rustPkgs = pkgs.rustBuilder.makePackageSet {
+            inherit rustToolchain;
+            packageFun = import ./Cargo.nix;
+            workspaceSrc = rustSrc;
           };
           cargoVendorDir = pkgs.rustPlatform.importCargoLock {
             lockFile = ./Cargo.lock;
@@ -71,6 +87,8 @@
               pkgs
               rustVersion
               rustToolchain
+              rustSrc
+              rustPkgs
               cargoVendorDir
               ;
           };

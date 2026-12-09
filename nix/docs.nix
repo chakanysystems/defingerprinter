@@ -4,7 +4,7 @@
     {
       pkgs,
       rustToolchain,
-      cargoVendorDir,
+      rustPkgs,
       ...
     }:
     let
@@ -15,54 +15,41 @@
         runCommand
         ;
       cargoToml = lib.importTOML ../Cargo.toml;
+      version = cargoToml.package.version;
+      rustHostTriple = pkgs.rustBuilder.rustLib.rustTriple stdenv.hostPlatform;
 
-      docRustSrc = lib.fileset.toSource {
-        root = ../.;
-        fileset = lib.fileset.unions [
-          ../Cargo.toml
-          ../Cargo.lock
-          ../src
-          ../LICENSE
-          ../ATTRIBUTION.md
-          ../licenses
-        ];
-      };
-
-      rustdoc = stdenv.mkDerivation {
-        pname = "defingerprinter-rustdoc";
-        version = cargoToml.package.version;
-        src = docRustSrc;
-        strictDeps = true;
-        cargoDeps = cargoVendorDir;
-        nativeBuildInputs = [
-          rustToolchain
-          pkgs.rustPlatform.cargoSetupHook
-        ];
+      # Reuses cargo2nix's pre-built dependency crates without depending on packages.model.
+      rustdoc = (rustPkgs.workspace.defingerprinter { }).overrideAttrs (_: {
+        name = "defingerprinter-rustdoc-${version}";
+        outputs = [ "out" ];
         RUSTDOCFLAGS = "-D warnings";
-        dontConfigure = true;
-
-        buildPhase = ''
-          runHook preBuild
-          HOME="$TMPDIR" cargo doc --offline --locked --no-deps --lib
-          runHook postBuild
+        manifestPatch = builtins.toJSON {
+          features = {
+            default = [ ];
+            tract-expanded = [ ];
+          };
+          profile.release = {
+            opt-level = 0;
+            lto = false;
+          };
+        };
+        runCargo = ''
+          (
+            set -euo pipefail
+            export HOME="$TMPDIR"
+            export NIX_RUST_LINK_FLAGS="$(echo "$NIX_RUST_LINK_FLAGS" | sed 's/ -l [^ ]*//g')"
+            ${rustToolchain}/bin/cargo doc --release --target ${rustHostTriple} --no-deps --lib
+            ${rustToolchain}/bin/cargo test --release --target ${rustHostTriple} --doc
+          )
         '';
-
-        doCheck = true;
-        checkPhase = ''
-          runHook preCheck
-          HOME="$TMPDIR" cargo test --offline --locked --doc
-          runHook postCheck
-        '';
-
         installPhase = ''
           runHook preInstall
           mkdir -p "$out"
-          cp -R target/doc/. "$out/"
-          cp LICENSE ATTRIBUTION.md "$out/"
-          cp -R licenses "$out/"
+          cp -R target/${rustHostTriple}/doc/. "$out/"
+          cp ${../LICENSE} ${../ATTRIBUTION.md} "$out/"
+          cp -R ${../licenses} "$out/"
           runHook postInstall
         '';
-
         meta = {
           description = "Rust API documentation and checked doctests for Defingerprinter";
           license = [
@@ -75,7 +62,7 @@
             "x86_64-linux"
           ];
         };
-      };
+      });
 
       mkBook =
         siteUrl:
@@ -126,13 +113,6 @@
         inherit
           book
           rustdoc
-          site
-          ;
-      };
-
-      checks = {
-        inherit
-          book
           site
           ;
       };
