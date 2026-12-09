@@ -1,0 +1,101 @@
+name: Circus macOS ARM64 Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_url: { required: true, type: string }
+      oidc_audience: { required: true, type: string }
+      agent_binary_url: { required: true, type: string }
+      systems: { required: true, type: string }
+      supported_features: { required: false, type: string, default: "" }
+      mandatory_features: { required: false, type: string, default: "" }
+      max_jobs: { required: true, type: string }
+      cores: { required: true, type: string }
+      speed_factor: { required: true, type: string }
+      agent_name: { required: true, type: string }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-agent:
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            trusted-users = root runner
+            extra-substituters = https://ci.chakany.systems/nix-cache/
+            extra-trusted-public-keys = ci.chakany.systems-1:ddcAi38+Jg66LGr9n74yz4Qb5iBTRdBxMWk6exKKJyc=
+
+      - name: Cache circus-agent closure
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /tmp/circus-agent-cache
+          key: circus-agent-${{ runner.os }}-${{ runner.arch }}-${{ inputs.agent_binary_url }}
+
+      - name: Prepare circus-agent
+        env:
+          AGENT_REF: ${{ inputs.agent_binary_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/circus-agent-cache
+          if [ -f /tmp/circus-agent-cache/out-path ]; then
+            out="$(cat /tmp/circus-agent-cache/out-path)"
+            nix copy --no-check-sigs --from "file:///tmp/circus-agent-cache" "$out"
+          else
+            out="$(nix build --no-link --print-out-paths "$AGENT_REF")"
+            nix copy --to "file:///tmp/circus-agent-cache" "$out"
+            printf '%s\n' "$out" > /tmp/circus-agent-cache/out-path
+          fi
+          printf 'CIRCUS_AGENT_BIN=%s/bin/circus-agent\n' "$out" >> "$GITHUB_ENV"
+
+      - name: Request OIDC token
+        env:
+          AUDIENCE: ${{ inputs.oidc_audience }}
+        run: |
+          set -euo pipefail
+          token="$(curl -fsSL \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" | jq -r '.value')"
+          echo "::add-mask::$token"
+          printf 'CIRCUS_AGENT_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+
+      - name: Run circus-agent
+        env:
+          AGENT_NAME: ${{ inputs.agent_name }}
+          RUNNER_URL: ${{ inputs.runner_url }}
+          SYSTEMS: ${{ inputs.systems }}
+          SUPPORTED_FEATURES: ${{ inputs.supported_features }}
+          MANDATORY_FEATURES: ${{ inputs.mandatory_features }}
+          MAX_JOBS: ${{ inputs.max_jobs }}
+          CORES: ${{ inputs.cores }}
+          SPEED_FACTOR: ${{ inputs.speed_factor }}
+        run: |
+          set -euo pipefail
+          args=(
+            --ephemeral
+            --name "$AGENT_NAME"
+            --runner-url "$RUNNER_URL"
+            --max-jobs "$MAX_JOBS"
+            --cores "$CORES"
+            --speed-factor "$SPEED_FACTOR"
+            --work-dir /tmp/circus-agent
+          )
+          add_csv() {
+            local flag="$1" val="$2"
+            [ -z "$val" ] && return 0
+            IFS=',' read -ra items <<< "$val"
+            for item in "${items[@]}"; do
+              item="${item//[[:space:]]/}"
+              [ -n "$item" ] && args+=("$flag" "$item")
+            done
+          }
+          add_csv --system "$SYSTEMS"
+          add_csv --supported-feature "$SUPPORTED_FEATURES"
+          add_csv --mandatory-feature "$MANDATORY_FEATURES"
+          exec "$CIRCUS_AGENT_BIN" "${args[@]}"
