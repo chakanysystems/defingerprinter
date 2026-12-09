@@ -118,7 +118,14 @@ let
       moveToOutput "lib" "$lib"
       moveToOutput "include" "$dev"
       moveToOutput "share/common-lisp" "$dev"
+
+      # crane's removeReferencesToVendoredSources hook runs after this and only
+      # scans $out, so scrub the outputs the binaries were just moved into.
+      removeReferencesToVendoredSources "$bin" "$cargoVendorDir"
+      removeReferencesToVendoredSources "$lib" "$cargoVendorDir"
     '';
+    # Panic locations embed vendored crate paths; fail if any output keeps one.
+    disallowedReferences = [ commonArgs.cargoVendorDir ];
     passthru = { inherit model; };
     meta = {
       description = "Offline Rampart redaction library with a versioned C ABI";
