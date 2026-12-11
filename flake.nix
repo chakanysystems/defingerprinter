@@ -58,7 +58,7 @@
               inputs.cargo2nix.overlays.default
             ];
           };
-          rustVersion = "1.100.1";
+          rustVersion = "1.99.1";
           rustToolchain = pkgs.rust-bin.stable.${rustVersion}.default.override {
             extensions = [
               "clippy"
