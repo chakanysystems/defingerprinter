@@ -44,6 +44,10 @@
         ./nix/docs.nix
       ];
 
+      flake.githubActions.matrix = import ./nix/ci-matrix.nix {
+        lib = inputs.nixpkgs.lib;
+        outputs = inputs.self;
+      };
       perSystem =
         { system, ... }:
         let
@@ -62,21 +66,13 @@
               "rust-src"
             ];
           };
-          rustSrc = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [
-              ./Cargo.toml
-              ./Cargo.lock
-              ./src
-              ./tests
-              ./examples
-            ];
-          };
-          rustPkgs = pkgs.rustBuilder.makePackageSet {
-            inherit rustToolchain;
-            packageFun = import ./Cargo.nix;
-            workspaceSrc = rustSrc;
-          };
+            rustSrc = ./.;
+            rustPkgs = pkgs.rustBuilder.makePackageSet {
+              inherit rustToolchain;
+              packageFun = import ./Cargo.nix;
+              # Cargo.nix hashes Cargo.lock during evaluation. Use the flake source path directly.
+              workspaceSrc = rustSrc;
+            };
           cargoVendorDir = pkgs.rustPlatform.importCargoLock {
             lockFile = ./Cargo.lock;
           };
@@ -87,7 +83,7 @@
               pkgs
               rustVersion
               rustToolchain
-              rustSrc
+                rustSrc
               rustPkgs
               cargoVendorDir
               ;

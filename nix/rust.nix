@@ -5,7 +5,7 @@
       config,
       pkgs,
       rustToolchain,
-      rustSrc,
+        rustSrc,
       rustPkgs,
       cargoVendorDir,
       ...
