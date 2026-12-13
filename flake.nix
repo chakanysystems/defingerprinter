@@ -20,11 +20,9 @@
 
   nixConfig = {
     extra-substituters = [
-      "https://chakanysystems.cachix.org"
       "https://ci.chakany.systems/projects/defingerprinter/nix-cache/"
     ];
     extra-trusted-public-keys = [
-      "chakanysystems.cachix.org-1:CrOLPTDUiqSl0smxWe7ppgK8S4d4VGg47mVzEkrclko="
       "ci.chakany.systems-1:ddcAi38+Jg66LGr9n74yz4Qb5iBTRdBxMWk6exKKJyc="
     ];
   };
@@ -59,20 +57,25 @@
             ];
           };
           rustVersion = "1.99.1";
-          rustToolchain = pkgs.rust-bin.stable.${rustVersion}.default.override {
+          rustProfile =
+            if system == "aarch64-linux" then
+              pkgs.rust-bin.stable.${rustVersion}.minimal
+            else
+              pkgs.rust-bin.stable.${rustVersion}.default;
+          rustToolchain = rustProfile.override {
             extensions = [
               "clippy"
               "rustfmt"
               "rust-src"
             ];
           };
-            rustSrc = ./.;
-            rustPkgs = pkgs.rustBuilder.makePackageSet {
-              inherit rustToolchain;
-              packageFun = import ./Cargo.nix;
-              # Cargo.nix hashes Cargo.lock during evaluation. Use the flake source path directly.
-              workspaceSrc = rustSrc;
-            };
+          rustSrc = ./.;
+          rustPkgs = pkgs.rustBuilder.makePackageSet {
+            inherit rustToolchain;
+            packageFun = import ./Cargo.nix;
+            # Cargo.nix hashes Cargo.lock during evaluation. Use the flake source path directly.
+            workspaceSrc = rustSrc;
+          };
           cargoVendorDir = pkgs.rustPlatform.importCargoLock {
             lockFile = ./Cargo.lock;
           };
@@ -83,7 +86,7 @@
               pkgs
               rustVersion
               rustToolchain
-                rustSrc
+              rustSrc
               rustPkgs
               cargoVendorDir
               ;
