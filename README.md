@@ -21,7 +21,7 @@ nix flake check
 
 Outputs separate the artifacts. `bin` holds `defingerprinter`. `lib` holds `libdefingerprinter.dylib` (Darwin) or `.so` (Linux). `dev` holds `include/defingerprinter.h` and `share/common-lisp/source/defingerprinter/`. The default output holds licenses and notices. The model is a separate store output, referenced by an immutable compile-time path. Preserve the complete Nix closure when deploying.
 
-The flake exposes `packages.<system>.{default,defingerprinter,model,book,rustdoc,site}` for `aarch64-darwin`, `aarch64-linux`, and `x86_64-linux`. Each package has `bin`, `lib` and `dev` outputs. Darwin arm64 is the locally tested platform; Linux outputs require native build validation. C ABI and CFFI checks perform actual model inference using compiled defaults.
+The flake exposes `default`, `defingerprinter`, and `model` packages for `aarch64-darwin`, `aarch64-linux`, and `x86_64-linux`. The handbook and API documentation packages (`book`, `rustdoc`, and `site`) are available on `x86_64-linux` only. Each library package has `bin`, `lib` and `dev` outputs. Darwin arm64 is the locally tested platform; Linux outputs require native build validation. C ABI and CFFI checks perform actual model inference using compiled defaults.
 
 Import the local repository from another flake:
 

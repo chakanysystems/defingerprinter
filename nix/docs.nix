@@ -2,6 +2,7 @@
 {
   perSystem =
     {
+      system,
       pkgs,
       rustToolchain,
       rustPkgs,
@@ -108,21 +109,20 @@
         test -f "$out/api/defingerprinter/index.html"
       '';
     in
-    {
-      packages = {
-        inherit
-          book
-          rustdoc
-          site
-          ;
-      };
+    if system == "x86_64-linux" then
+      {
+        packages = {
+          inherit book rustdoc site;
+        };
 
-      devShells.docs = pkgs.mkShell {
-        packages = [
-          rustToolchain
-          mdbook
-          stdenv.cc
-        ];
-      };
-    };
+        devShells.docs = pkgs.mkShell {
+          packages = [
+            rustToolchain
+            mdbook
+            stdenv.cc
+          ];
+        };
+      }
+    else
+      { };
 }
