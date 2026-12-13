@@ -52,21 +52,23 @@
           pkgs = import inputs.nixpkgs {
             inherit system;
             overlays = [
-              inputs.rust-overlay.overlays.default
               inputs.cargo2nix.overlays.default
             ];
           };
-          rustVersion = "1.99.1";
-          rustProfile =
-            if system == "aarch64-linux" then
-              pkgs.rust-bin.stable.${rustVersion}.minimal
-            else
-              pkgs.rust-bin.stable.${rustVersion}.default;
-          rustToolchain = rustProfile.override {
-            extensions = [
-              "clippy"
-              "rustfmt"
-              "rust-src"
+          rustVersion = pkgs.rustc.version;
+          rustLibSrc = pkgs.runCommand "rust-src-${rustVersion}" { } ''
+            mkdir -p "$out/lib/rustlib/src/rust"
+            ln -s "${pkgs.rustPlatform.rustLibSrc}" "$out/lib/rustlib/src/rust/library"
+          '';
+          rustToolchain = pkgs.symlinkJoin {
+            name = "rust-toolchain-${rustVersion}";
+            version = rustVersion;
+            paths = [
+              pkgs.rustc
+              pkgs.cargo
+              pkgs.clippy
+              pkgs.rustfmt
+              rustLibSrc
             ];
           };
           rustSrc = ./.;

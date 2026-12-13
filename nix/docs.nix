@@ -116,6 +116,7 @@
         };
 
         devShells.docs = pkgs.mkShell {
+          RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
           packages = [
             rustToolchain
             mdbook
