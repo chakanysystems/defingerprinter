@@ -6,8 +6,9 @@
       pkgs,
       rustToolchain,
       rustSrc,
-      rustPkgs,
-      cargoVendorDir,
+      craneLib,
+      cargoArtifacts,
+      cargoCommonArgs,
       ...
     }:
     let
@@ -17,20 +18,11 @@
         jq
         runCommand
         ;
+
       model = config.packages.model;
       cargoToml = lib.importTOML ../Cargo.toml;
       version = cargoToml.package.version;
-      rustHostTriple = pkgs.rustBuilder.rustLib.rustTriple stdenv.hostPlatform;
-      fastReleasePatch = builtins.toJSON {
-        features = {
-          default = [ ];
-          tract-expanded = [ ];
-        };
-        profile.release = {
-          opt-level = 0;
-          lto = false;
-        };
-      };
+      sharedExt = stdenv.hostPlatform.extensions.sharedLibrary;
 
       packageSrc = lib.fileset.toSource {
         root = ../.;
@@ -38,10 +30,11 @@
           ../Cargo.toml
           ../Cargo.lock
           ../src
+          ../tests
+          ../examples
           ../include
           ../defingerprinter.asd
           ../lisp
-          ../tests/cffi.lisp
           ../LICENSE
           ../ATTRIBUTION.md
           ../licenses
@@ -49,72 +42,50 @@
         ];
       };
 
-      # All dependency crates are built once by cargo2nix and shared across
-      # defingerprinter, cargo-test, clippy, and rustdoc.
-      baseCrate = rustPkgs.workspace.defingerprinter { };
-      crate = baseCrate.overrideAttrs (_: {
+      defingerprinterArgs = cargoCommonArgs // {
+        inherit cargoArtifacts;
+        src = packageSrc;
+        nativeBuildInputs = [ jq ];
+
         # Compile-time trusted default, not a process-environment override.
         DEFINGERPRINTER_MODEL_DIR = "${model}";
-      });
-      sharedExt = stdenv.hostPlatform.extensions.sharedLibrary;
 
-      defingerprinter = stdenv.mkDerivation {
-        pname = "defingerprinter";
-        inherit version;
-        src = packageSrc;
-        strictDeps = true;
-        cargoDeps = cargoVendorDir;
-        nativeBuildInputs = [
-          rustToolchain
-          pkgs.rustPlatform.cargoSetupHook
-          jq
-        ];
         outputs = [
           "out"
           "bin"
           "lib"
           "dev"
         ];
-        dontConfigure = true;
-        dontBuild = true;
-
-        installPhase = ''
-          runHook preInstall
-
-          install -Dm755 "${crate.bin}/bin/defingerprinter" "$bin/bin/defingerprinter"
-
-          shared="libdefingerprinter${sharedExt}"
-          if [ -f "${crate.out}/lib/$shared" ]; then
-            install -Dm755 "${crate.out}/lib/$shared" "$lib/lib/$shared"
-          elif [ -f "${crate.bin}/lib/$shared" ]; then
-            install -Dm755 "${crate.bin}/lib/$shared" "$lib/lib/$shared"
-          else
-            echo "missing $shared in cargo2nix crate outputs" >&2
-            exit 1
-          fi
-        ''
-        + lib.optionalString stdenv.hostPlatform.isDarwin ''
-          install_name_tool -id "$lib/lib/libdefingerprinter.dylib" "$lib/lib/libdefingerprinter.dylib"
-        ''
-        + ''
-          mkdir -p "$dev/include" "$out/share/licenses/defingerprinter"
-          cp -R include/. "$dev/include/"
+        doCheck = true;
+        postCheck = "sh tests/notices.sh";
+        postInstall = ''
+          mkdir -p "$out/include" "$out/share/licenses/defingerprinter"
+          cp -R include/. "$out/include/"
           cp ATTRIBUTION.md "$out/share/licenses/defingerprinter/"
           cp LICENSE "$out/share/licenses/defingerprinter/"
           cp -R licenses/. "$out/share/licenses/defingerprinter/"
-          HOME="$TMPDIR" sh scripts/collect-rust-licenses.sh "$out/share/licenses/defingerprinter"
+          sh scripts/collect-rust-licenses.sh "$out/share/licenses/defingerprinter"
 
-          bindingDir="$dev/share/common-lisp/source/defingerprinter"
+          bindingDir="$out/share/common-lisp/source/defingerprinter"
           mkdir -p "$bindingDir/tests"
           cp defingerprinter.asd "$bindingDir/"
           cp LICENSE "$bindingDir/"
           cp -R lisp "$bindingDir/"
           cp tests/cffi.lisp "$bindingDir/tests/"
 
-          runHook postInstall
+          test -f "$out/lib/libdefingerprinter${sharedExt}"
+        ''
+        + lib.optionalString stdenv.hostPlatform.isDarwin ''
+          install_name_tool -id "$lib/lib/libdefingerprinter.dylib" "$out/lib/libdefingerprinter.dylib"
+        ''
+        + ''
+          moveToOutput "bin" "$bin"
+          moveToOutput "lib" "$lib"
+          moveToOutput "include" "$dev"
+          moveToOutput "share/common-lisp" "$dev"
         '';
 
-        passthru = { inherit model crate; };
+        passthru = { inherit model; };
         meta = {
           description = "Offline Rampart redaction library with a versioned C ABI";
           mainProgram = "defingerprinter";
@@ -130,6 +101,8 @@
         };
       };
 
+      defingerprinter = craneLib.buildPackage defingerprinterArgs;
+
       sbcl = pkgs.sbcl.withPackages (p: [
         p.cffi
         p.babel
@@ -143,19 +116,14 @@
       };
 
       checks = {
-        cargo-test = baseCrate.overrideAttrs (_: {
+        cargo-test = defingerprinter.overrideAttrs (_: {
           name = "defingerprinter-test-${version}";
           outputs = [ "out" ];
-          manifestPatch = fastReleasePatch;
-          CARGO_BIN_EXE_defingerprinter = "${crate.bin}/bin/defingerprinter";
-          runCargo = ''
-            (
-              set -euo pipefail
-              HOME="$TMPDIR" ${rustToolchain}/bin/cargo test --release --target ${rustHostTriple} --lib --bins --tests
-            )
-          '';
+          postInstall = "";
           installPhase = ''
+            runHook preInstall
             touch "$out"
+            runHook postInstall
           '';
         });
         notices = runCommand "defingerprinter-notices-check" { nativeBuildInputs = [ jq ]; } ''
@@ -164,26 +132,14 @@
           sh tests/notices.sh
           touch "$out"
         '';
-        clippy = baseCrate.overrideAttrs (_: {
-          name = "defingerprinter-clippy-${version}";
-          outputs = [ "out" ];
-          manifestPatch = fastReleasePatch;
-          runCargo = ''
-            (
-              set -euo pipefail
-              HOME="$TMPDIR" RUSTFLAGS="$NIX_RUST_LINK_FLAGS" ${rustToolchain}/bin/cargo clippy --release --target ${rustHostTriple} --all-targets -- -D warnings
-            )
-          '';
-          installPhase = ''
-            touch "$out"
-          '';
-        });
-        rustfmt = runCommand "defingerprinter-rustfmt" { nativeBuildInputs = [ rustToolchain ]; } ''
-          export HOME="$TMPDIR"
-          cd ${rustSrc}
-          cargo fmt -- --check
-          touch "$out"
-        '';
+        clippy = craneLib.cargoClippy (
+          cargoCommonArgs
+          // {
+            inherit cargoArtifacts;
+            cargoClippyExtraArgs = "--all-targets -- -D warnings";
+          }
+        );
+        rustfmt = craneLib.cargoFmt { src = cargoCommonArgs.src; };
         c-abi =
           runCommand "defingerprinter-c-abi-check"
             {
@@ -214,8 +170,10 @@
             '';
       };
 
-      devShells.default = rustPkgs.workspaceShell {
+      devShells.default = pkgs.mkShell {
         packages = [
+          rustToolchain
+          pkgs.stdenv.cc
           pkgs.mdbook
           jq
         ];

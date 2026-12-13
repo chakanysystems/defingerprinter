@@ -2,17 +2,13 @@
 
 ## Nix builds
 
-The flake uses flake-parts modules and `cargo2nix` for per-crate Rust builds:
+The flake uses flake-parts modules, Crane for Rust builds, and the Rust toolchain from locked nixpkgs:
 
 - `nix/model.nix` fetches and verifies the pinned Rampart model (`packages.model`).
-- `nix/rust.nix` builds the Rust crate with `cargo2nix`, assembles the multi-output package, defines checks (`cargo-test`, `notices`, `clippy`, `rustfmt`, `c-abi`, `cffi`), and provides the default development shell.
+- `nix/rust.nix` builds the Rust crate with Crane and shared Cargo artifacts, assembles the multi-output package, defines checks (`cargo-test`, `notices`, `clippy`, `rustfmt`, `c-abi`, `cffi`), and provides the default development shell.
 - `nix/docs.nix` builds the mdBook handbook, strict rustdoc with doctests, combined `site`, and documentation shell independently of the model derivation.
 
-Regenerate `Cargo.nix` whenever `Cargo.toml` or `Cargo.lock` changes:
-
-```sh
-nix run github:cargo2nix/cargo2nix/release-0.12
-```
+`Cargo.toml` and `Cargo.lock` are the Cargo inputs. The release profile uses fat LTO.
 
 The flake targets macOS ARM64 (`aarch64-darwin`), Linux ARM64 (`aarch64-linux`), and Linux x86-64 (`x86_64-linux`), with Rust formatting, Clippy, C ABI, and Common Lisp checks.
 

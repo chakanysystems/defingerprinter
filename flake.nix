@@ -3,18 +3,10 @@
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.xz";
+    crane.url = "github:ipetkov/crane";
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
-    };
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    cargo2nix = {
-      url = "github:cargo2nix/cargo2nix/release-0.12";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.rust-overlay.follows = "rust-overlay";
     };
   };
 
@@ -46,15 +38,14 @@
         lib = inputs.nixpkgs.lib;
         outputs = inputs.self;
       };
+
       perSystem =
         { system, ... }:
         let
           pkgs = import inputs.nixpkgs {
             inherit system;
-            overlays = [
-              inputs.cargo2nix.overlays.default
-            ];
           };
+          inherit (pkgs) lib;
           rustVersion = pkgs.rustc.version;
           rustLibSrc = pkgs.runCommand "rust-src-${rustVersion}" { } ''
             mkdir -p "$out/lib/rustlib/src/rust"
@@ -72,15 +63,28 @@
             ];
           };
           rustSrc = ./.;
-          rustPkgs = pkgs.rustBuilder.makePackageSet {
-            inherit rustToolchain;
-            packageFun = import ./Cargo.nix;
-            # Cargo.nix hashes Cargo.lock during evaluation. Use the flake source path directly.
-            workspaceSrc = rustSrc;
+          craneLib = inputs.crane.mkLib pkgs;
+          cargoFiles = lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            ./src
+            ./tests
+            ./examples
+            ./LICENSE
+            ./ATTRIBUTION.md
+            ./licenses
+          ];
+          cargoSrc = lib.fileset.toSource {
+            root = ./.;
+            fileset = cargoFiles;
           };
-          cargoVendorDir = pkgs.rustPlatform.importCargoLock {
-            lockFile = ./Cargo.lock;
+          cargoCommonArgs = {
+            src = cargoSrc;
+            strictDeps = true;
+            cargoExtraArgs = "--locked --offline";
+            cargoVendorDir = craneLib.vendorCargoDeps { src = cargoSrc; };
           };
+          cargoArtifacts = craneLib.buildDepsOnly cargoCommonArgs;
         in
         {
           _module.args = {
@@ -89,8 +93,9 @@
               rustVersion
               rustToolchain
               rustSrc
-              rustPkgs
-              cargoVendorDir
+              craneLib
+              cargoArtifacts
+              cargoCommonArgs
               ;
           };
           formatter = pkgs.nixfmt;
