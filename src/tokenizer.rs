@@ -91,9 +91,15 @@ impl Tokenizer {
                     end += c.len_utf8();
                 }
             }
-            let mut chars = Vec::new();
+            let mut chars: Vec<(char, usize, usize)> = Vec::new();
             for (offset, c) in raw[cursor..end].char_indices() {
                 if control(c) {
+                    continue;
+                }
+                if is_combining_mark(c) {
+                    if let Some(last) = chars.last_mut() {
+                        last.2 = cursor + offset + c.len_utf8();
+                    }
                     continue;
                 }
                 // BERT strips accents with canonical decomposition; compatibility folding is only for offset recovery upstream.
@@ -213,6 +219,10 @@ mod tests {
             (&"JoséS Rivera."[t[0].start..t[0].end], t[0].end),
             ("José", 5)
         );
+        let text = "Jose\u{301}S";
+        let pieces = tokenizer().tokenize(text);
+        assert_eq!(&text[..pieces[0].end], "Jose\u{301}");
+        assert_eq!(pieces[0].end, pieces[1].start);
     }
     #[test]
     fn unknown_word_and_special_tokens() {
