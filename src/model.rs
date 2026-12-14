@@ -87,20 +87,28 @@ impl Model {
         let tokens = self.tokenizer.tokenize(&text);
         let mut spans = Vec::new();
         for window in plan_windows(&text, &tokens) {
-            let candidates = self.classify(&tokens[window])?;
+            let candidates = self.classify(&text, &tokens[window])?;
             spans.extend(policy::repair_ner(&text, candidates, 0.4));
         }
         Ok(policy::merge_spans(raw, spans))
     }
-    fn classify(&mut self, tokens: &[Token]) -> Result<Vec<Span>, RedactionError> {
+    fn classify(&mut self, text: &str, tokens: &[Token]) -> Result<Vec<Span>, RedactionError> {
         let mut ids = vec![2];
         ids.extend(tokens.iter().map(|t| t.id));
         ids.push(3);
         let logits = self.logits(ids)?;
+        Self::decode(text, tokens, &logits, &self.labels)
+    }
+    fn decode(
+        text: &str,
+        tokens: &[Token],
+        logits: &[f32],
+        labels: &[String],
+    ) -> Result<Vec<Span>, RedactionError> {
         let mut groups: Vec<(Span, usize)> = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
-            // The pinned Transformers classifier excludes all five added special-token IDs.
-            if token.id <= 4 {
+            // Generated unknowns have real source text, unlike literal special tokens.
+            if token.id <= 4 && text[token.start..token.end] == token.text {
                 continue;
             }
             let row = &logits[(index + 1) * 35..(index + 2) * 35];
@@ -110,7 +118,7 @@ impl Model {
                 .max_by(|a, b| a.1.total_cmp(b.1))
                 .unwrap();
             let score = 1.0 / row.iter().map(|v| (v - max).exp()).sum::<f32>();
-            let label = &self.labels[label];
+            let label = &labels[label];
             if label == "O" {
                 continue;
             }
