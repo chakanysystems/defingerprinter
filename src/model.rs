@@ -5,7 +5,7 @@ use crate::{
     tokenizer::{Token, Tokenizer},
 };
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{fs, io::Read, path::Path};
 use tract_onnx::prelude::{
     Framework, InferenceModelExt, IntoRunnable, Tensor, TypedSimpleState, tvec,
 };
@@ -205,14 +205,15 @@ impl VerifiedArtifacts {
         let mut bytes = Vec::new();
         for (name, hash) in ARTIFACTS {
             let path = directory.join(name);
-            if fs::metadata(&path)
-                .map_err(|_| RedactionError::Artifact)?
-                .len()
-                > 20_000_000
-            {
+            const LIMIT: u64 = 20_000_000;
+            let file = fs::File::open(path).map_err(|_| RedactionError::Artifact)?;
+            let mut data = Vec::new();
+            file.take(LIMIT + 1)
+                .read_to_end(&mut data)
+                .map_err(|_| RedactionError::Artifact)?;
+            if data.len() as u64 > LIMIT {
                 return Err(RedactionError::Artifact);
             }
-            let data = fs::read(path).map_err(|_| RedactionError::Artifact)?;
             if format!("{:x}", Sha256::digest(&data)) != hash {
                 return Err(RedactionError::Artifact);
             }
