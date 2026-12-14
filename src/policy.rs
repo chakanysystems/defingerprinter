@@ -154,7 +154,7 @@ fn prefer(a: &Span, b: &Span) -> bool {
     }
     heuristic(a)
 }
-/// Confidence, length, heuristic tie-break; partial overlaps retain their union.
+/// Choose the label by confidence, length and heuristic priority. Always mask the union.
 /// Invalid UTF-8 offsets and non-finite scores are rejected before slicing.
 pub fn merge_spans(text: &str, mut spans: Vec<Span>) -> Vec<Span> {
     spans.retain(|s| valid(text, s));
@@ -169,17 +169,11 @@ pub fn merge_spans(text: &str, mut spans: Vec<Span>) -> Vec<Span> {
             out.push(s);
             continue;
         }
-        let containment = prev.end >= s.end || (s.start <= prev.start && s.end >= prev.end);
-        let mut winner = if prefer(prev, &s) {
-            prev.clone()
-        } else {
-            s.clone()
-        };
-        if !containment {
-            winner.start = prev.start.min(s.start);
-            winner.end = prev.end.max(s.end);
+        if !prefer(prev, &s) {
+            prev.label = s.label;
+            prev.score = s.score;
         }
-        *prev = winner;
+        prev.end = prev.end.max(s.end);
     }
     out
 }
@@ -516,7 +510,8 @@ mod tests {
         let m = merge_spans(text, vec![span(0, 5, "A", 0.9), span(3, 8, "B", 0.8)]);
         assert_eq!((m[0].start, m[0].end, m[0].label.as_str()), (0, 8, "A"));
         let m = merge_spans(text, vec![span(0, 8, "A", 0.8), span(3, 5, "B", 0.9)]);
-        assert_eq!((m[0].start, m[0].end, m[0].label.as_str()), (3, 5, "B"));
+        assert_eq!((m[0].start, m[0].end, m[0].label.as_str()), (0, 8, "B"));
+        assert_eq!(replace(text, &m), "[B_1]ij");
     }
     #[test]
     fn repair_low_scores_and_initials() {
