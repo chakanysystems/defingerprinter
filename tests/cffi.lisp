@@ -82,6 +82,7 @@ omit it to exercise the compiled Nix default."
         (defingerprinter:with-redactor (instance
                                        :model-directory (getf options :model-directory))
           (setf context instance)
+          (setf instance nil)
           (throw 'finished t)))
       (check-status context nil :invalid-handle)))
   (format t "Defingerprinter CFFI tests passed.~%")

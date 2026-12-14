@@ -175,6 +175,7 @@ The context lock covers inference and output decoding. No raw-text conditions es
 
 (defmacro with-redactor ((variable &rest options) &body body)
   "Create a live context and close it on every exit."
-  `(let ((,variable (make-redactor ,@options)))
-     (unwind-protect (progn ,@body)
-       (close-redactor ,variable))))
+  (let ((owned (gensym "REDACTOR")))
+    `(let ((,owned (make-redactor ,@options)))
+       (unwind-protect (let ((,variable ,owned)) ,@body)
+         (close-redactor ,owned)))))
