@@ -75,8 +75,10 @@ impl State {
             durations.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         durations.sort_by(f64::total_cmp);
+        let median = (durations[(iterations - 1) / 2] + durations[iterations / 2]) / 2.0;
+        let p95 = durations[(iterations * 95).div_ceil(100) - 1];
         Ok(
-            json!({"ok":true,"iterations":iterations,"input_chars":text.chars().count(),"load_ms":load_ms,"median_ms":durations[iterations/2],"p95_ms":durations[(iterations*95/100).min(iterations-1)]}),
+            json!({"ok":true,"iterations":iterations,"input_chars":text.chars().count(),"load_ms":load_ms,"median_ms":median,"p95_ms":p95}),
         )
     }
 }
