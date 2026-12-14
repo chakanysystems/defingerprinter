@@ -42,7 +42,8 @@ fn patterns() -> &'static Patterns {
         // Every expression is fixed source, never input. Compilation failures are programmer errors.
         let re = |s: &str| Regex::new(s).expect("fixed Rampart policy regex");
         // Escapes belong to the quoted value, including escaped quotes and backslashes.
-        let credential_value = r#"(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^\s,;]+)"#;
+        // If a diagnostic ends mid-quote, consume the rest of that line.
+        let credential_value = r#"(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|["'][^\r\n]*|[^\s,;]+)"#;
         let credentials = re(&format!(
             r#"(?i)(?:["']?(?-u:\b)authorization["']?\s*[:=]\s*(?:[a-z][a-z0-9+.-]*[ \t]+)?{credential_value}|["']?(?-u:\b)(?:password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*{credential_value}|(?-u:\b)Bearer\s+{credential_value})"#
         ));
@@ -446,6 +447,11 @@ mod tests {
             pre_redact(r#"password="ab\\"; status=ok"#),
             "[SECRET]; status=ok"
         );
+        assert_eq!(
+            pre_redact("password=\"unfinished phrase, more\nnext"),
+            "[SECRET]\nnext"
+        );
+        assert_eq!(pre_redact("token='unfinished phrase; more"), "[SECRET]");
     }
     #[test]
     fn opaque_identifiers_are_consumed_before_paths() {
