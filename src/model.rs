@@ -105,10 +105,12 @@ impl Model {
         logits: &[f32],
         labels: &[String],
     ) -> Result<Vec<Span>, RedactionError> {
+        let mut continuing = false;
         let mut groups: Vec<(Span, usize)> = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             // Generated unknowns have real source text, unlike literal special tokens.
             if token.id <= 4 && text[token.start..token.end] == token.text {
+                continuing = false;
                 continue;
             }
             let row = &logits[(index + 1) * 35..(index + 2) * 35];
@@ -120,10 +122,12 @@ impl Model {
             let score = 1.0 / row.iter().map(|v| (v - max).exp()).sum::<f32>();
             let label = &labels[label];
             if label == "O" {
+                continuing = false;
                 continue;
             }
             let (prefix, kind) = label.split_once('-').ok_or(RedactionError::Artifact)?;
             if let Some((span, count)) = groups.last_mut()
+                && continuing
                 && span.label == kind
                 && prefix != "B"
             {
@@ -132,6 +136,7 @@ impl Model {
                 *count += 1;
                 continue;
             }
+            continuing = true;
             groups.push((
                 Span {
                     start: token.start,
@@ -142,22 +147,8 @@ impl Model {
                 1,
             ));
         }
-        // Transformers 4.3.1's SIMPLE strategy emits group labels without offsets or BIO prefixes.
-        // Rampart subsequently merges consecutive same-label groups and averages their means.
-        let mut aggregated: Vec<(Span, usize)> = Vec::new();
-        for (mut span, count) in groups {
-            span.score /= count as f32;
-            if let Some((previous, groups)) = aggregated.last_mut()
-                && previous.label == span.label
-            {
-                previous.end = span.end;
-                previous.score += span.score;
-                *groups += 1;
-            } else {
-                aggregated.push((span, 1));
-            }
-        }
-        Ok(aggregated
+        // Only policy::repair_ner may join separate entities across a gap.
+        Ok(groups
             .into_iter()
             .filter_map(|(mut span, count)| {
                 span.score /= count as f32;
@@ -276,5 +267,32 @@ mod tests {
             })
             .collect();
         assert_eq!(plan_windows(&text, &tokens), [0..500, 436..501]);
+    }
+
+    #[test]
+    fn decode_unknowns_and_entity_boundaries() {
+        let text = "Ada met Bob [UNK]";
+        let tokens: Vec<_> = [(1, 0, 3), (6, 4, 7), (7, 8, 11), (1, 12, 17)]
+            .into_iter()
+            .map(|(id, start, end)| Token {
+                id,
+                start,
+                end,
+                text: if id == 1 { "[UNK]" } else { &text[start..end] }.into(),
+            })
+            .collect();
+        let labels = ["O".into(), "B-GIVEN_NAME".into(), "I-GIVEN_NAME".into()];
+        let mut logits = vec![0.0; 35 * 6];
+        for (i, label) in [1, 0, 2, 1].into_iter().enumerate() {
+            logits[(i + 1) * 35 + label] = 20.0;
+        }
+        let spans = Model::decode(text, &tokens, &logits, &labels).unwrap();
+        assert_eq!(
+            spans
+                .iter()
+                .map(|s| &text[s.start..s.end])
+                .collect::<Vec<_>>(),
+            ["Ada", "Bob"]
+        );
     }
 }
