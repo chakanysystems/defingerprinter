@@ -82,23 +82,13 @@ impl Model {
         Ok(policy::pre_redact(&policy::replace(&raw, &spans)))
     }
     pub fn detect(&mut self, raw: &str) -> Result<Vec<Span>, RedactionError> {
-        let windows = plan_windows(raw, &self.tokenizer);
+        // ASCII hyphens and spaces have the same byte width.
+        let text = raw.replace('-', " ");
+        let tokens = self.tokenizer.tokenize(&text);
         let mut spans = Vec::new();
-        for (start, end) in windows {
-            let text = raw[start..end].replace('-', " ");
-            let tokens = self.tokenizer.tokenize(&text);
-            if tokens.len() > 510 {
-                return Err(RedactionError::Input);
-            }
-            if tokens.is_empty() {
-                continue;
-            }
-            let candidates = self.classify(&tokens)?;
-            for mut span in policy::repair_ner(&text, candidates, 0.4) {
-                span.start += start;
-                span.end += start;
-                spans.push(span);
-            }
+        for window in plan_windows(&text, &tokens) {
+            let candidates = self.classify(&tokens[window])?;
+            spans.extend(policy::repair_ner(&text, candidates, 0.4));
         }
         Ok(policy::merge_spans(raw, spans))
     }
@@ -238,68 +228,45 @@ impl VerifiedArtifacts {
     }
 }
 
-// The pinned classifier packs words plus trailing whitespace, with a 500-token budget and >=64 overlap.
-fn plan_windows(raw: &str, tokenizer: &Tokenizer) -> Vec<(usize, usize)> {
-    let mut segments = Vec::new();
-    let mut start = 0;
-    while start < raw.len() {
-        let mut end = start;
-        while end < raw.len() && !raw[end..].chars().next().unwrap().is_whitespace() {
-            end += raw[end..].chars().next().unwrap().len_utf8();
-        }
-        while end < raw.len() && raw[end..].chars().next().unwrap().is_whitespace() {
-            end += raw[end..].chars().next().unwrap().len_utf8();
-        }
-        let mut from = start;
-        while from < end {
-            let count = tokenizer.tokenize(&raw[from..end]).len();
-            if count <= 500 {
-                segments.push((from, end, count));
-                break;
-            }
-            let boundaries: Vec<_> = raw[from..end]
-                .char_indices()
-                .skip(1)
-                .map(|(i, _)| from + i)
-                .chain(std::iter::once(end))
-                .collect();
-            let mut lo = 0;
-            let mut hi = boundaries.len();
-            let mut best = boundaries[0];
-            while lo < hi {
-                let mid = (lo + hi) / 2;
-                if tokenizer.tokenize(&raw[from..boundaries[mid]]).len() <= 500 {
-                    best = boundaries[mid];
-                    lo = mid + 1;
-                } else {
-                    hi = mid;
-                }
-            }
-            segments.push((from, best, tokenizer.tokenize(&raw[from..best]).len()));
-            from = best;
-        }
-        start = end;
-    }
+// Prefer whitespace boundaries. Split long runs at token boundaries when needed
+// to keep the 500-token budget, 64-token overlap and forward progress.
+fn plan_windows(text: &str, tokens: &[Token]) -> Vec<std::ops::Range<usize>> {
+    const BUDGET: usize = 500;
+    const OVERLAP: usize = 64;
+    let boundary =
+        |&i: &usize| text[tokens[i - 1].end..tokens[i].start].contains(char::is_whitespace);
     let mut windows = Vec::new();
-    let mut i = 0;
-    while i < segments.len() {
-        let mut total = 0;
-        let mut j = i;
-        while j < segments.len() && (j == i || total + segments[j].2 <= 500) {
-            total += segments[j].2;
-            j += 1;
-        }
-        windows.push((segments[i].0, segments[j - 1].1));
-        if j == segments.len() {
-            break;
-        }
-        let mut next = j;
-        let mut shared = 0;
-        while next > i + 1 && shared < 64 {
-            next -= 1;
-            shared += segments[next].2;
-        }
-        i = next;
+    let mut start = 0;
+    while start + BUDGET < tokens.len() {
+        let limit = start + BUDGET;
+        let end = (start + BUDGET / 2..=limit)
+            .rfind(boundary)
+            .unwrap_or(limit);
+        windows.push(start..end);
+        let latest = end - OVERLAP;
+        start = (start + 1..=latest).rfind(boundary).unwrap_or(latest);
+    }
+    if start < tokens.len() {
+        windows.push(start..tokens.len());
     }
     windows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_run_retains_context() {
+        let text = ".".repeat(501);
+        let tokens: Vec<_> = (0..501)
+            .map(|start| Token {
+                id: 5,
+                text: ".".into(),
+                start,
+                end: start + 1,
+            })
+            .collect();
+        assert_eq!(plan_windows(&text, &tokens), [0..500, 436..501]);
+    }
 }
